@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}شجرة الحسابات{% endblock %}
+{% block page_title %}شجرة الحسابات{% endblock %}
+{% block content %}
+
+<div class="panel">
+  <div class="panel-head">
+    <h3>🌳 هيكل الحسابات</h3>
+    <div class="toolbar">
+      <button class="btn btn-dark btn-sm" onclick="expandAll()">⬇️ تفريع الكل</button>
+      <button class="btn btn-dark btn-sm" onclick="collapseAll()">⬆️ طي الكل</button>
+      <a class="btn btn-gold btn-sm" href="/accounts">📚 العرض المسطح</a>
+      {% if user.role == 'admin' %}
+      <button class="btn btn-red btn-sm" onclick="wipeTree()">🗑️ مسح الشجرة كاملة</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="tree-container" id="tree"></div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let TREE = [];
+
+async function loadTree() {
+  try {
+    const d = await api('/api/accounts/tree');
+    TREE = d.tree;
+    renderTree(TREE);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function fmtBal(b) {
+  if (!b) return '';
+  return `<span class="tw-budget">${fmt(Math.abs(b))} ${b > 0 ? 'مدين' : 'دائن'}</span>`;
+}
+
+function countLeaves(n) {
+  if (!n.children || !n.children.length) return n.is_group ? 0 : 1;
+  return n.children.reduce((c, k) => c + countLeaves(k), 0);
+}
+
+function nodeHtml(n) {
+  if (!n.is_group) {
+    return `
+      <div class="tree-node tree-account">
+        <div class="tree-row">
+          <span class="tw-arrow tw-leaf">•</span>
+          <span class="tw-icon">📄</span>
+          <span class="tw-no">${esc(n.acc_no)}</span> — ${esc(n.name)}
+          ${fmtBal(n.balance)}
+          ${n.budget > 0 ? `<span class="tw-budget">ميزانية: ${fmt(n.budget)}</span>` : ''}
+          {% if user.role != 'viewer' %}
+          <span class="tree-act">
+            <button class="btn btn-sm btn-gold act-btn" title="تحويل لحساب مجمّع" onclick="toggleNature(${n.id}, 1)">🔄</button>
+            <button class="btn btn-sm btn-dark act-btn" title="تعديل" onclick="editAcc('${esc(n.acc_no)}')">✏️</button>
+            <button class="btn btn-sm btn-red act-btn" title="حذف" onclick="delTreeAcc(${n.id}, '${esc(n.acc_no)}')">🗑️</button>
+          </span>
+          {% endif %}
+        </div>
+      </div>`;
+  }
+  const title = n.virtual ? esc(n.label) : `<span class="tw-no">${esc(n.acc_no)}</span> — ${esc(n.name)}`;
+  return `
+    <div class="tree-node tree-group">
+      <div class="tree-row" onclick="toggleNext(this)">
+        <span class="tw-arrow">▾</span>
+        <span class="tw-icon">🗂️</span>
+        <b>${title}</b>
+        <span class="tw-count">${countLeaves(n)} حساب</span>
+        ${fmtBal(n.balance)}
+        {% if user.role != 'viewer' %}
+        ${n.virtual ? '' : `<span class="tree-act" onclick="event.stopPropagation()">
+          <button class="btn btn-sm btn-teal act-btn" title="إضافة حساب تحت هذا المجمّع" onclick="addUnder(${n.id})">➕</button>
+          <button class="btn btn-sm btn-gold act-btn" title="تحويل لحساب عادي" onclick="toggleNature(${n.id}, 0)">🔄</button>
+          <button class="btn btn-sm btn-dark act-btn" title="تعديل" onclick="editAcc('${esc(n.acc_no)}')">✏️</button>
+          <button class="btn btn-sm btn-red act-btn" title="حذف" onclick="delTreeAcc(${n.id}, '${esc(n.acc_no)}')">🗑️</button>
+        </span>`}
+        {% endif %}
+      </div>
+      <div class="tree-children">${n.children.map(nodeHtml).join('')}</div>
+    </div>`;
+}
+
+function renderTree(tree) {
+  $('#tree').innerHTML = tree.map(typeNode => `
+    <div class="tree-node tree-type">
+      <div class="tree-row" onclick="toggleNext(this)">
+        <span class="tw-arrow">▾</span>
+        <span class="tw-icon">📁</span>
+        <b>${esc(typeNode.type)}</b>
+        <span class="tw-count">${typeNode.children.reduce((c, k) => c + countLeaves(k), 0)} حساب</span>
+        ${fmtBal(typeNode.balance)}
+      </div>
+      <div class="tree-children">${typeNode.children.map(nodeHtml).join('')}</div>
+    </div>`).join('');
+}
+
+async function toggleNature(id, toGroup) {
+  try {
+    const r = await convertAccount(id, toGroup ? 'group' : 'leaf');
+    if (r === false) return;
+    toast(toGroup ? 'تم التحويل لحساب مجمّع' + (r.moved_to ? ` — نُقلت الأرصدة إلى ${r.moved_to}` : '') : 'تم التحويل لحساب عادي');
+    loadTree();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function addUnder(id) { window.location.href = '/accounts?new_parent=' + id; }
+
+function toggleNext(row) {
+  const kids = row.nextElementSibling;
+  if (!kids) return;
+  const isHidden = kids.style.display === 'none';
+  kids.style.display = isHidden ? '' : 'none';
+  const arrow = row.querySelector('.tw-arrow');
+  if (arrow) arrow.textContent = isHidden ? '▾' : '▸';
+}
+
+function expandAll() {
+  document.querySelectorAll('.tree-children').forEach(c => c.style.display = '');
+  document.querySelectorAll('.tw-arrow').forEach(a => a.textContent = '▾');
+}
+
+function collapseAll() {
+  document.querySelectorAll('.tree .tree-type > .tree-children').forEach(c => { c.style.display = ''; });
+  document.querySelectorAll('.tree-children .tree-children').forEach(c => c.style.display = 'none');
+  document.querySelectorAll('.tw-arrow').forEach(a => a.textContent = '▸');
+  document.querySelectorAll('.tree-type > .tree-row .tw-arrow').forEach(a => a.textContent = '▾');
+}
+
+function editAcc(no) {
+  window.location.href = '/accounts?q=' + encodeURIComponent(no || '');
+}
+
+async function delTreeAcc(id, no) {
+  if (!await confirmDlg(`حذف الحساب ${no}؟ لا يمكن الحذف إذا كان له حركات.`)) return;
+  try { await api('/api/accounts/' + id, { method: 'DELETE' }); toast('تم حذف الحساب'); loadTree(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+async function wipeTree() {
+  if (!await confirmDlg('تحذير نهائي ⚠️ هتحذف الشجرة كاملة (كل الحسابات وكل القيود) نهائيًا. متأكد؟')) return;
+  if (!await confirmDlg('تأكيد أخير: نفّذ مسح الشجرة الآن؟ لا يمكن التراجع إلا بالنسخ الاحتياطي')) return;
+  try {
+    const d = await api('/api/accounts/wipe', { method: 'POST' });
+    toast(`تم مسح الشجرة: ${d.deleted_accounts} حساب و${d.deleted_entries} قيد`);
+    loadTree();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+loadTree();
+</script>
+{% endblock %}

@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+{% set is_client = (kind == 'client') %}
+{% block title %}{{ 'العملاء والمشاريع' if is_client else 'الموردون والتوريد' }}{% endblock %}
+{% block page_title %}{{ '🧑‍💼 العملاء ومشاريعهم' if is_client else '🏭 الموردون وطلبات التوريد' }}{% endblock %}
+{% block content %}
+
+<div class="cards-grid" id="b-cards">
+  <div class="card"><div class="lbl">{{ 'مشاريع جارية' if is_client else 'طلبات توريد جارية' }}</div><div class="val gold" id="c-open">—</div></div>
+  <div class="card red"><div class="lbl">متأخرة عن موعد التسليم</div><div class="val red" id="c-over">—</div></div>
+  <div class="card teal"><div class="lbl">قيمة الجاري (<span class="cur-lbl"></span>)</div><div class="val teal" id="c-val">—</div></div>
+  <div class="card green"><div class="lbl">{{ 'مستحق التحصيل من العملاء' if is_client else 'مستحق السداد للموردين' }} (<span class="cur-lbl"></span>)</div><div class="val green" id="c-out">—</div></div>
+</div>
+
+<div class="tabs" id="tabs">
+  <button class="tab active" data-tab="projects">{{ '📋 المشاريع' if is_client else '📦 طلبات التوريد' }}</button>
+  <button class="tab" data-tab="parties">{{ '👥 العملاء' if is_client else '🏢 الموردون' }}</button>
+</div>
+
+<!-- ============ المشاريع ============ -->
+<section id="tab-projects">
+  <div class="panel">
+    <div class="panel-head">
+      <h3 id="p-title">{{ 'متابعة مشاريع العملاء' if is_client else 'متابعة طلبات التوريد من الموردين' }}</h3>
+      <div class="toolbar">
+        {% if user.role != 'viewer' %}<button class="btn btn-teal btn-sm" onclick="openProject()">➕ {{ 'مشروع / طلب سعر جديد' if is_client else 'طلب سعر لمورد' }}</button>{% endif %}
+        {% if user.role == 'admin' %}<button class="btn btn-dark btn-sm" onclick="openPrjSettings()">⚙️ الأقسام والمستندات</button>{% endif %}
+      </div>
+    </div>
+    <div class="filters" style="padding:0 18px 12px">
+      <div class="field"><label>الحالة</label><select id="f-status"></select></div>
+      <div class="field"><label>{{ 'العميل' if is_client else 'المورد' }}</label><select id="f-party"><option value="">الكل</option></select></div>
+      <div class="field"><label>الفرع</label><select id="f-region"><option value="">كل الفروع</option>{% for r in REGIONS %}<option>{{ r }}</option>{% endfor %}</select></div>
+      <div class="field"><label>القسم</label><select id="f-dept"><option value="">كل الأقسام</option></select></div>
+      <div class="field"><label>بحث</label><input id="f-q" type="text" placeholder="🔍 كود / عنوان / اسم / مرجع"></div>
+      <div class="field" style="align-self:flex-end;flex:0"><label style="display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap"><input type="checkbox" id="f-over" style="width:auto"> المتأخرة فقط</label></div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="p-table">
+        <thead><tr>
+          <th>الكود</th><th>المشروع</th><th>{{ 'العميل' if is_client else 'المورد' }}</th>
+          {% if not is_client %}<th>يخص</th>{% endif %}
+          <th>الفرع</th><th>الحالة / وصل لفين</th><th>التسليم</th><th class="num">الإجمالي</th><th class="num">المتبقي</th><th></th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ الأطراف ============ -->
+<section id="tab-parties" style="display:none">
+  <div class="panel">
+    <div class="panel-head">
+      <h3>{{ 'قائمة العملاء' if is_client else 'قائمة الموردين' }}</h3>
+      <div class="toolbar">{% if user.role != 'viewer' %}<button class="btn btn-teal btn-sm" onclick="openParty()">➕ {{ 'عميل جديد' if is_client else 'مورد جديد' }}</button>{% endif %}</div>
+    </div>
+    <div class="hint" style="padding:0 18px 10px">
+      لكل {{ 'عميل' if is_client else 'مورد' }} حساب فرعي تلقائي في دليل الحسابات تحت «{{ 'العملاء' if is_client else 'الموردون' }}». الأرصدة بتتوزع على الفروع حسب فرع كل قيد — زر «الأرصدة» يعرضها فرع فرع.
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="pt-table">
+        <thead><tr><th>الاسم</th><th>التواصل</th><th>الحساب</th><th class="num">مشاريع جارية</th><th class="num">قيمة الجاري</th><th class="num">الرصيد {{ '(مستحق لنا)' if is_client else '(مستحق له)' }}</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ مودال مشروع جديد ============ -->
+<div class="modal-overlay" id="projModal">
+  <div class="modal wide">
+    <div class="modal-head"><h3>{{ 'مشروع / طلب سعر جديد من عميل' if is_client else 'طلب سعر جديد لمورد' }}</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <div class="grid-2">
+        <div class="field"><label>{{ 'العميل' if is_client else 'المورد' }} *</label>
+          <div style="display:flex;gap:6px"><select id="n-party" style="flex:1"></select>
+          {% if user.role != 'viewer' %}<button class="btn btn-dark btn-sm" type="button" onclick="openParty(null, true)">＋</button>{% endif %}</div></div>
+        <div class="field"><label>عنوان المشروع *</label><input id="n-title" type="text" placeholder="{{ 'مثال: علب تغليف منتج X — دفعة ٢٠٢٦' if is_client else 'مثال: تصنيع علب كرتون مقوى' }}"></div>
+        {% if not is_client %}
+        <div class="field"><label>المشروع يخص</label><select id="n-forclient"><option value="">الشركة مباشرة (مخزون / تشغيل)</option></select></div>
+        <div class="field" style="grid-column:1/-1;margin-top:-8px"><div class="hint">⚠️ العنوان والأصناف بتظهر للمورد في «طلب السعر» — ما تكتبش اسم العميل فيهم.</div></div>
+        {% endif %}
+        <div class="field"><label>الفرع *</label><select id="n-region">{% for r in REGIONS %}<option>{{ r }}</option>{% endfor %}</select></div>
+        <div class="field"><label>الحالة المبدئية</label><select id="n-status"></select></div>
+        <div class="field"><label>العملة</label><input id="n-cur" type="text" maxlength="5" oninput="curChange()"></div>
+        <div class="field" id="n-rate-wrap" style="display:none"><label>سعر الصرف مقابل <span class="cur-lbl"></span></label><input id="n-rate" type="number" step="any" min="0" value="1"></div>
+        <div class="field"><label>تاريخ البدء</label><input id="n-start" type="date"></div>
+        <div class="field"><label>موعد التسليم</label><input id="n-due" type="date"></div>
+        <div class="field"><label>{{ 'رقم أمر الشراء / مرجع العميل' if is_client else 'مرجع المورد (رقم عرضه)' }}</label><input id="n-ref" type="text"></div>
+        <div class="field"><label>ضريبة القيمة المضافة %</label><input id="n-tax" type="number" step="any" min="0" max="100" value="0"></div>
+        <div class="field"><label>خصم (مبلغ)</label><input id="n-disc" type="number" step="any" min="0" value="0"></div>
+        <div class="field"><label>ملاحظات</label><input id="n-notes" type="text"></div>
+      </div>
+      <h4 style="margin:10px 0 6px">الأصناف</h4>
+      <div class="lines-editor" id="n-items" style="padding:8px"></div>
+      <div class="hint" style="margin-top:6px">الأسعار اختيارية في مرحلة طلب السعر — تقدر تكمّلها بعد وصول الرد.</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="saveProject()">💾 حفظ وفتح المشروع</button>
+      <button class="btn btn-dark" data-close-modal>إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ مودال طرف ============ -->
+<div class="modal-overlay" id="partyModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="pm-title">{{ 'عميل جديد' if is_client else 'مورد جديد' }}</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="pm-id">
+      <div class="grid-2">
+        <div class="field" style="grid-column:1/-1"><label>الاسم *</label><input id="pm-name" type="text"></div>
+        <div class="field"><label>شخص التواصل</label><input id="pm-contact" type="text"></div>
+        <div class="field"><label>الهاتف</label><input id="pm-phone" type="text"></div>
+        <div class="field"><label>البريد</label><input id="pm-email" type="text"></div>
+        <div class="field"><label>الرقم الضريبي</label><input id="pm-tax" type="text"></div>
+        <div class="field" style="grid-column:1/-1"><label>العنوان</label><input id="pm-addr" type="text"></div>
+        <div class="field"><label>العملة المعتادة</label><input id="pm-cur" type="text" maxlength="5"></div>
+        <div class="field"><label>حد الائتمان</label><input id="pm-credit" type="number" min="0" step="any" value="0"></div>
+        <div class="field" style="grid-column:1/-1"><label>ملاحظات</label><input id="pm-notes" type="text"></div>
+        <div class="field" id="pm-active-wrap" style="display:none"><label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" id="pm-active" style="width:auto" checked> نشط</label></div>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-gold" onclick="saveParty()">💾 حفظ</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+  </div>
+</div>
+
+<!-- ============ مودال الأرصدة ============ -->
+<div class="modal-overlay" id="balModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="bal-title">الأرصدة</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body" id="bal-body"></div>
+  </div>
+</div>
+
+{% if user.role == 'admin' %}
+<div class="modal-overlay" id="prjSettingsModal">
+  <div class="modal">
+    <div class="modal-head"><h3>⚙️ الأقسام وبيانات المستندات</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <div class="field"><label>أقسام المجموعة (قسم في كل سطر)</label><textarea id="ps-deps" rows="5"></textarea></div>
+      <div class="grid-2">
+        <div class="field"><label>العملة الأساسية (عملة القيود)</label><input id="ps-cur" type="text" maxlength="5"></div>
+        <div class="field"><label>نسبة الضريبة الافتراضية %</label><input id="ps-tax" type="number" step="any" min="0" max="100"></div>
+        <div class="field" style="grid-column:1/-1"><label>عنوان الشركة (يظهر على المستندات)</label><input id="ps-addr" type="text"></div>
+        <div class="field"><label>هاتف الشركة</label><input id="ps-phone" type="text"></div>
+        <div class="field"><label>الرقم الضريبي</label><input id="ps-taxno" type="text"></div>
+        <div class="field" style="grid-column:1/-1"><label>تذييل المستندات</label><input id="ps-footer" type="text"></div>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-gold" onclick="savePrjSettings()">💾 حفظ</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/projects.js') }}"></script>
+<script>
+const KIND = '{{ kind }}';
+const CAN_WRITE = {{ 'true' if user.role != 'viewer' else 'false' }};
+const IS_ADMIN = {{ 'true' if user.role == 'admin' else 'false' }};
+let PARTIES = [], reopenProjectAfterParty = false;
+
+$$('#tabs .tab').forEach(b => b.onclick = () => {
+  $$('#tabs .tab').forEach(x => x.classList.toggle('active', x === b));
+  $('#tab-projects').style.display = b.dataset.tab === 'projects' ? '' : 'none';
+  $('#tab-parties').style.display = b.dataset.tab === 'parties' ? '' : 'none';
+});
+
+async function init() {
+  const m = await prjMeta();
+  $$('.cur-lbl').forEach(e => e.textContent = m.base_currency);
+  const sts = m.statuses[KIND];
+  $('#f-status').innerHTML = '<option value="open">الجارية (غير المغلقة)</option><option value="">الكل</option><option value="closed">المغلقة</option>' +
+    sts.map(s => `<option value="${s.key}">${esc(s.label)}</option>`).join('');
+  $('#f-dept').innerHTML = '<option value="">كل الأقسام</option>' + m.departments.map(d => `<option>${esc(d)}</option>`).join('');
+  $('#n-status').innerHTML = sts.filter(s => !['invoiced', 'paid', 'cancelled', 'rejected'].includes(s.key)).map(s => `<option value="${s.key}">${esc(s.label)}</option>`).join('');
+  ['f-status', 'f-party', 'f-region', 'f-dept', 'f-over'].forEach(id => $('#' + id).onchange = loadProjects);
+  let t; $('#f-q').oninput = () => { clearTimeout(t); t = setTimeout(loadProjects, 250); };
+  await loadParties();
+  await Promise.all([loadSummary(), loadProjects()]);
+}
+
+async function loadSummary() {
+  const s = (await api('/api/projects/summary'))[KIND];
+  $('#c-open').textContent = s.open; $('#c-over').textContent = s.overdue;
+  $('#c-val').textContent = fmt(s.open_value); $('#c-out').textContent = fmt(s.outstanding);
+}
+
+async function loadProjects() {
+  const q = new URLSearchParams({ kind: KIND, status: $('#f-status').value, party_id: $('#f-party').value,
+    region: $('#f-region').value, department: $('#f-dept').value, q: $('#f-q').value, overdue: $('#f-over').checked ? 1 : 0 });
+  const { projects } = await api('/api/projects?' + q);
+  const tb = $('#p-table tbody');
+  if (!projects.length) {
+    tb.innerHTML = `<tr><td colspan="10"><div class="empty-state"><div class="big">📭</div>لا توجد مشاريع بهذه الفلاتر</div></td></tr>`;
+    return;
+  }
+  tb.innerHTML = projects.map(p => `<tr style="cursor:pointer" onclick="location.href='/projects/${p.id}'">
+    <td><a class="code-link" href="/projects/${p.id}" onclick="event.stopPropagation()">${esc(p.code)}</a></td>
+    <td><b>${esc(p.title)}</b><div class="sub-line">${p.items_count} صنف${p.customer_ref ? ' · مرجع: ' + esc(p.customer_ref) : ''}</div></td>
+    <td>${esc(p.party_name)}</td>
+    ${KIND === 'supplier' ? `<td>${p.for_client_name ? `<span class="badge tag-client">عميل: ${esc(p.for_client_name)}</span>${p.source_code ? `<div class="sub-line">من ${esc(p.source_code)}</div>` : ''}` : '<span class="badge tag-direct">الشركة مباشرة</span>'}</td>` : ''}
+    <td><span class="badge region">${esc(p.region)}</span></td>
+    <td>${stBadge(KIND, p.status)}<div class="mini-prog"><i style="width:${stProgress(KIND, p.status)}%"></i></div></td>
+    <td class="${p.overdue ? 'overdue' : ''}">${p.due_date ? fmtDate(p.due_date) : '—'}${p.overdue ? ' ⚠️' : ''}</td>
+    <td class="num">${p.total ? money(p.total, p.currency) : '—'}</td>
+    <td class="num">${p.invoice_no ? (p.remaining > 0.004 ? `<b style="color:var(--amber)">${fmt(p.remaining)}</b>` : '<span style="color:var(--green)">✔</span>') : '—'}</td>
+    <td><a class="btn btn-dark btn-sm" href="/projects/${p.id}" onclick="event.stopPropagation()">فتح</a></td></tr>`).join('');
+}
+
+/* ---------- الأطراف ---------- */
+async function loadParties() {
+  const r = await api('/api/parties?kind=' + KIND);
+  PARTIES = r.parties;
+  const active = PARTIES.filter(p => p.is_active);
+  $('#f-party').innerHTML = '<option value="">الكل</option>' + PARTIES.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  $('#n-party').innerHTML = active.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  if (KIND === 'supplier') {
+    const cl = (await api('/api/parties?kind=client')).parties.filter(p => p.is_active);
+    $('#n-forclient').innerHTML = '<option value="">الشركة مباشرة (مخزون / تشغيل)</option>' + cl.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  }
+  const tb = $('#pt-table tbody');
+  tb.innerHTML = PARTIES.length ? PARTIES.map(p => `<tr style="${p.is_active ? '' : 'opacity:.55'}">
+    <td><b>${esc(p.name)}</b>${p.is_active ? '' : ' <span class="badge gray">موقوف</span>'}<div class="sub-line">${esc(p.contact_person || '')}</div></td>
+    <td dir="ltr" style="text-align:right">${esc(p.phone || '')}<div class="sub-line">${esc(p.email || '')}</div></td>
+    <td>${p.account_no ? `<span class="badge gray">${esc(p.account_no)}</span>` : '<span class="badge draft">بدون حساب</span>'}</td>
+    <td class="num">${p.projects_open} / ${p.projects_total}</td>
+    <td class="num">${fmt(p.open_value)}</td>
+    <td class="num"><b style="color:${p.balance > 0.004 ? 'var(--amber)' : 'var(--green)'}">${fmt(p.balance)}</b></td>
+    <td><div class="j-actions">
+      <button class="act-btn" onclick="showBalances(${p.id})">الأرصدة</button>
+      <button class="act-btn" onclick="$('#f-party').value=${p.id};$$('#tabs .tab')[0].click();loadProjects()">مشاريعه</button>
+      ${CAN_WRITE ? `<button class="act-btn" onclick="openParty(${p.id})">تعديل</button>` : ''}
+      ${IS_ADMIN ? `<button class="act-btn" style="color:var(--red)" onclick="delParty(${p.id})">حذف</button>` : ''}
+    </div></td></tr>`).join('')
+    : `<tr><td colspan="7"><div class="empty-state"><div class="big">👥</div>لا توجد بيانات — أضف أول ${KIND === 'client' ? 'عميل' : 'مورد'}</div></td></tr>`;
+}
+
+function openParty(id, fromProject = false) {
+  reopenProjectAfterParty = fromProject;
+  const p = id ? PARTIES.find(x => x.id === id) : {};
+  $('#pm-id').value = id || '';
+  $('#pm-title').textContent = id ? 'تعديل البيانات' : (KIND === 'client' ? 'عميل جديد' : 'مورد جديد');
+  $('#pm-name').value = p.name || ''; $('#pm-contact').value = p.contact_person || ''; $('#pm-phone').value = p.phone || '';
+  $('#pm-email').value = p.email || ''; $('#pm-tax').value = p.tax_no || ''; $('#pm-addr').value = p.address || '';
+  $('#pm-cur').value = p.currency || ''; $('#pm-credit').value = p.credit_limit || 0; $('#pm-notes').value = p.notes || '';
+  $('#pm-active').checked = id ? !!p.is_active : true;
+  $('#pm-active-wrap').style.display = id ? '' : 'none';
+  openModal('partyModal');
+}
+async function saveParty() {
+  const id = $('#pm-id').value;
+  const body = { kind: KIND, name: $('#pm-name').value, contact_person: $('#pm-contact').value, phone: $('#pm-phone').value,
+    email: $('#pm-email').value, tax_no: $('#pm-tax').value, address: $('#pm-addr').value, currency: $('#pm-cur').value,
+    credit_limit: $('#pm-credit').value, notes: $('#pm-notes').value, is_active: $('#pm-active').checked };
+  try {
+    const r = await api(id ? `/api/parties/${id}` : '/api/parties', { method: id ? 'PUT' : 'POST', body });
+    toast('تم الحفظ' + (r.has_account === false ? ' — تنبيه: لا يوجد حساب مجمّع في دليل الحسابات، فلن تُسجَّل قيود' : ''));
+    closeModal('partyModal');
+    await loadParties();
+    if (!id && r.id && $('#n-party')) $('#n-party').value = r.id;
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function delParty(id) {
+  if (!await confirmDlg('حذف نهائي؟ (مسموح فقط لو ما له مشاريع ولا حركات)')) return;
+  try { await api(`/api/parties/${id}`, { method: 'DELETE' }); toast('تم الحذف'); loadParties(); } catch (e) { toast(e.message, 'err'); }
+}
+async function showBalances(id) {
+  const b = await api(`/api/parties/${id}/balances`);
+  $('#bal-title').textContent = 'أرصدة ' + b.name;
+  const rows = Object.entries(b.by_region).map(([r, v]) => `<tr><td><span class="badge region">${esc(r)}</span></td><td class="num">${fmt(v)}</td></tr>`).join('');
+  $('#bal-body').innerHTML = `<div class="hint" style="margin-bottom:10px">${b.kind === 'client' ? 'موجب = مستحق علينا تحصيله من العميل' : 'موجب = مستحق للمورد علينا'} (بعملة القيود ${esc(b.currency)})</div>
+    <table class="tbl"><thead><tr><th>الفرع</th><th class="num">الرصيد</th></tr></thead><tbody>${rows || '<tr><td colspan="2" class="hint">لا توجد حركات بعد</td></tr>'}
+    ${b.unallocated_opening ? `<tr><td>رصيد افتتاحي غير موزع</td><td class="num">${fmt(b.unallocated_opening)}</td></tr>` : ''}</tbody>
+    <tfoot><tr><td>الإجمالي</td><td class="num">${fmt(b.total)}</td></tr></tfoot></table>`;
+  openModal('balModal');
+}
+
+/* ---------- مشروع جديد ---------- */
+function curChange() {
+  const diff = $('#n-cur').value.trim().toUpperCase() !== PRJ.meta.base_currency;
+  $('#n-rate-wrap').style.display = diff ? '' : 'none';
+  if (!diff) $('#n-rate').value = 1;
+}
+async function openProject() {
+  if (!PARTIES.some(p => p.is_active)) { toast(`أضف ${KIND === 'client' ? 'عميل' : 'مورد'} أولًا`, 'err'); openParty(null, true); return; }
+  const m = PRJ.meta;
+  ['n-title', 'n-due', 'n-ref', 'n-notes'].forEach(i => $('#' + i).value = '');
+  $('#n-start').value = '{{ today }}'; $('#n-cur').value = m.base_currency; $('#n-tax').value = m.default_tax_rate; $('#n-disc').value = 0;
+  curChange(); buildItemsEditor('n-items', []);
+  openModal('projModal');
+}
+async function saveProject() {
+  const body = { kind: KIND, party_id: $('#n-party').value, title: $('#n-title').value, region: $('#n-region').value,
+    status: $('#n-status').value, currency: $('#n-cur').value, exchange_rate: $('#n-rate').value, start_date: $('#n-start').value,
+    due_date: $('#n-due').value, customer_ref: $('#n-ref').value, tax_rate: $('#n-tax').value, discount: $('#n-disc').value,
+    notes: $('#n-notes').value, items: readItems('n-items') };
+  if (KIND === 'supplier') body.for_client_id = $('#n-forclient').value || null;
+  try {
+    const r = await api('/api/projects', { method: 'POST', body });
+    toast('تم إنشاء ' + r.code);
+    location.href = '/projects/' + r.id;
+  } catch (e) { toast(e.message, 'err'); }
+}
+init().catch(e => toast(e.message, 'err'));
+</script>
+{% endblock %}

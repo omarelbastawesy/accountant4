@@ -1,0 +1,610 @@
+{% extends "base.html" %}
+{% block title %}الأصول الثابتة{% endblock %}
+{% block page_title %}الأصول الثابتة والإهلاك{% endblock %}
+{% block content %}
+
+<div class="tabs" id="tabs">
+  <button class="tab active" data-tab="register">🏭 سجل الأصول</button>
+  <button class="tab" data-tab="dep">🧮 الإهلاك الشهري</button>
+  <button class="tab" data-tab="cats">🗂️ الفئات ونسب الإهلاك</button>
+</div>
+
+<!-- ================= سجل الأصول ================= -->
+<section id="tab-register">
+  <div class="cards-grid" id="as-cards">
+    <div class="card"><div class="lbl">إجمالي التكلفة</div><div class="val gold" id="c-cost">—</div></div>
+    <div class="card red"><div class="lbl">مجمع الإهلاك</div><div class="val red" id="c-accum">—</div></div>
+    <div class="card green"><div class="lbl">صافي القيمة الدفترية</div><div class="val green" id="c-nbv">—</div></div>
+    <div class="card teal"><div class="lbl">إهلاك الشهر القادم (تقديري)</div><div class="val teal" id="c-month">—</div></div>
+  </div>
+
+  <div id="gl-alert"></div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h3>🏭 الأصول الثابتة</h3>
+      <div class="toolbar">
+        {% if user.role != 'viewer' %}<button class="btn btn-teal btn-sm" onclick="openAssetModal()">➕ أصل جديد</button>
+        <button class="btn btn-dark btn-sm" onclick="openImport()">📥 استيراد من Excel</button>{% endif %}
+        <a class="btn btn-dark btn-sm" href="/templates/assets.xlsx">📄 القالب</a>
+        <a class="btn btn-gold btn-sm" id="export-link" href="/assets/export.xlsx">📊 تصدير Excel</a>
+      </div>
+    </div>
+    <div class="filters" style="padding:0 18px 12px">
+      <div class="field"><label>الفرع</label>
+        <select id="fl-region"><option value="">كل الفروع</option>{% for r in REGIONS %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+      <div class="field"><label>الفئة</label><select id="fl-cat"><option value="">كل الفئات</option></select></div>
+      <div class="field"><label>الحالة</label>
+        <select id="fl-status"><option value="">الكل</option><option value="active">نشط</option><option value="disposed">متصرَّف فيه</option></select></div>
+      <div class="field"><label>الوضع في تاريخ</label><input type="date" id="fl-asof"></div>
+      <div class="field"><label>بحث</label><input type="text" id="fl-q" placeholder="🔍 اسم / كود / رقم تسلسلي"></div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="as-table">
+        <thead><tr>
+          <th>الكود</th><th>الأصل</th><th>الفئة</th><th>الفرع</th><th>تاريخ الشراء</th>
+          <th class="num">التكلفة</th><th class="num">النسبة</th><th class="num">مجمع الإهلاك</th>
+          <th class="num">صافي القيمة</th><th>الحالة</th><th class="num">إجراءات</th>
+        </tr></thead>
+        <tbody></tbody>
+        <tfoot id="as-foot"></tfoot>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= الإهلاك ================= -->
+<section id="tab-dep" style="display:none">
+  <div class="panel">
+    <div class="panel-head"><h3>🧮 تشغيل الإهلاك التلقائي</h3></div>
+    <div class="panel-body">
+      <div class="hint" style="margin-bottom:12px">
+        يحسب أقساط كل الأصول النشطة المستحقة حتى الشهر المختار (متضمنًا أي شهور متأخرة)، وينشئ <b>قيدًا واحدًا لكل فرع وشهر</b>:
+        مدين مصروف الإهلاك / دائن مجمع الإهلاك — ويُرحَّل تلقائيًا. المعاينة لا تكتب أي شيء.
+      </div>
+      <div class="filters" style="padding:0">
+        <div class="field"><label>الإهلاك حتى شهر</label><input type="month" id="dp-upto"></div>
+        <div class="field"><label>الفرع</label>
+          <select id="dp-region"><option value="">كل الفروع</option>{% for r in REGIONS %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-dark" onclick="previewDep()">👁️ معاينة</button></div>
+      </div>
+      <div id="dp-preview" style="margin-top:14px"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h3>📜 قيود الإهلاك المنفّذة</h3>
+      <div class="toolbar"><select id="rn-region" class="search-inline" style="max-width:190px"><option value="">كل الفروع</option>{% for r in REGIONS %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="rn-table">
+        <thead><tr><th>الشهر</th><th>الفرع</th><th>رقم الحركة</th><th class="num">عدد الأصول</th><th class="num">إجمالي الإهلاك</th><th>الحالة</th><th class="num">إجراءات</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= الفئات ================= -->
+<section id="tab-cats" style="display:none">
+  <div class="panel">
+    <div class="panel-head"><h3>🗂️ فئات الأصول ونسب الإهلاك</h3>
+      <div class="toolbar">{% if user.role != 'viewer' %}<button class="btn btn-teal btn-sm" onclick="openCatModal()">➕ فئة جديدة</button>{% endif %}</div>
+    </div>
+    <div class="panel-body hint" style="padding-bottom:0">
+      النسب الافتراضية استرشادية — عدّلها حسب سياسة الشركة. تعديل الفئة يسري على <b>الأصول الجديدة فقط</b>؛ الأصل يحتفظ بنسبته وقت إضافته.
+    </div>
+    <div class="tbl-wrap">
+      <table class="tbl" id="cat-table">
+        <thead><tr><th>الفئة</th><th class="num">النسبة السنوية %</th><th>الطريقة</th><th>حساب الأصل</th><th>مجمع الإهلاك</th><th>مصروف الإهلاك</th><th class="num">عدد الأصول</th><th class="num">إجراءات</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ================= مودال أصل ================= -->
+<div class="modal-overlay" id="assetModal">
+  <div class="modal wide">
+    <div class="modal-head"><h3 id="as-title">أصل جديد</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="a-id">
+      <div id="a-lock" class="alert warn" style="display:none;font-size:12.5px">
+        هذا الأصل عليه إهلاك مسجّل أو متصرَّف فيه — المسموح تعديله: الاسم والفرع والرقم التسلسلي والموقع والملاحظات فقط.
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>الفئة *</label><select id="a-cat" onchange="onCatChange()"></select></div>
+        <div class="field"><label>اسم الأصل *</label><input id="a-name" type="text" placeholder="مثال: سيارة نقل ٢٠٢٤"></div>
+        <div class="field"><label>الكود</label><input id="a-code" type="text" placeholder="تلقائي"></div>
+        <div class="field"><label>الفرع *</label>
+          <select id="a-region">{% for r in REGIONS %}<option value="{{ r }}">{{ r }}</option>{% endfor %}</select></div>
+        <div class="field"><label>تاريخ الشراء *</label><input id="a-pdate" type="date" onchange="onPDate()"></div>
+        <div class="field"><label>بداية الإهلاك (شهر) *</label><input id="a-dstart" type="month"></div>
+        <div class="field"><label>التكلفة *</label><input id="a-cost" type="number" step="0.01" min="0"></div>
+        <div class="field"><label>القيمة التخريدية</label><input id="a-salv" type="number" step="0.01" min="0" value="0"></div>
+        <div class="field"><label>نسبة الإهلاك السنوية % *</label><input id="a-rate" type="number" step="0.01" min="0" max="100"></div>
+        <div class="field"><label>طريقة الإهلاك</label>
+          <select id="a-method"><option value="straight">قسط ثابت</option><option value="declining">قسط متناقص (على صافي القيمة)</option></select></div>
+        <div class="field"><label>مجمع إهلاك سابق (لأصل قديم)</label><input id="a-open" type="number" step="0.01" min="0" value="0"></div>
+        <div class="field"><label>الرقم التسلسلي</label><input id="a-serial" type="text"></div>
+        <div class="field"><label>الموقع</label><input id="a-loc" type="text"></div>
+        <div class="field"><label>ملاحظات</label><input id="a-notes" type="text"></div>
+      </div>
+      <div class="hint" id="a-accs" style="margin:4px 0 10px"></div>
+      <div id="a-purchase-box" style="border-top:1px solid var(--border);padding-top:12px">
+        <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:700">
+          <input type="checkbox" id="a-mkentry" style="width:auto" onchange="$('#a-pay-wrap').style.display=this.checked?'':'none'">
+          إنشاء قيد الشراء تلقائيًا (مدين الأصل / دائن حساب السداد)
+        </label>
+        <div class="hint" style="margin:4px 0 8px">اتركه غير مفعَّل للأصول القديمة اللي رصيدها موجود أصلًا في الرصيد الافتتاحي أو في قيد مسجّل.</div>
+        <div class="field" id="a-pay-wrap" style="display:none"><label>حساب السداد</label><select id="a-pay"></select></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="saveAsset()">حفظ</button>
+      <button class="btn btn-dark" data-close-modal>إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= مودال الاستيراد ================= -->
+<div class="modal-overlay" id="impModal">
+  <div class="modal wide">
+    <div class="modal-head"><h3>استيراد سجل الأصول من Excel</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <div class="hint" style="margin-bottom:10px">
+        حمّل <a href="/templates/assets.xlsx" style="color:var(--gold)">القالب</a> واملأه (أو استخدم شيتك لو عناوينه مشابهة). المطلوب: اسم الأصل، الفئة، الفرع، تاريخ الشراء، التكلفة.
+        الاستيراد <b>لا ينشئ قيود شراء</b> — يفترض أن الأصول مسجّلة في الدفاتر. اضغط «فحص» أولًا لمراجعة الصفوف قبل الحفظ.
+      </div>
+      <div class="grid-2">
+        <div class="field"><label>ملف Excel (.xlsx)</label><input type="file" id="im-file" accept=".xlsx" onchange="$('#im-save').style.display='none';$('#im-result').innerHTML=''"></div>
+        <div class="field"><label>بداية الإهلاك للأصول القديمة (شهر)</label><input type="month" id="im-legacy">
+          <small class="hint">يُطبَّق على الصفوف التي لها «مجمع إهلاك سابق» ولم تحدد بداية إهلاك — اختر أول شهر بعد تاريخ الترحيل.</small></div>
+      </div>
+      <div id="im-result"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-teal" onclick="runImport(true)">🔍 فحص الملف</button>
+      <button class="btn btn-gold" id="im-save" style="display:none" onclick="runImport(false)">✅ استيراد الأصول الصحيحة</button>
+      <button class="btn btn-dark" data-close-modal>إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= مودال فئة ================= -->
+<div class="modal-overlay" id="catModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="cat-title">فئة جديدة</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="c-id">
+      <div class="field"><label>اسم الفئة *</label><input id="c-name" type="text"></div>
+      <div class="field"><label>نسبة الإهلاك السنوية % *</label><input id="c-rate" type="number" step="0.01" min="0" max="100"></div>
+      <div class="field"><label>الطريقة</label>
+        <select id="c-method"><option value="straight">قسط ثابت</option><option value="declining">قسط متناقص</option></select></div>
+      <div class="field"><label>حساب الأصل (أصول) *</label><select id="c-a"></select></div>
+      <div class="field"><label>حساب مجمع الإهلاك (أصول) *</label><select id="c-c"></select></div>
+      <div class="field"><label>حساب مصروف الإهلاك (مصروفات) *</label><select id="c-e"></select></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="saveCat()">حفظ</button>
+      <button class="btn btn-dark" data-close-modal>إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= مودال التصرف ================= -->
+<div class="modal-overlay" id="dispModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="d-title">بيع / تخريد أصل</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="d-id">
+      <div class="hint" id="d-info" style="margin-bottom:10px"></div>
+      <div class="field"><label>تاريخ التصرف *</label><input id="d-date" type="date"></div>
+      <div class="field"><label>قيمة البيع (صفر = تخريد)</label><input id="d-amt" type="number" step="0.01" min="0" value="0"></div>
+      <div class="field"><label>حساب استلام قيمة البيع (صندوق / بنك / عملاء)</label><select id="d-pay"></select></div>
+      <div class="field"><label>حساب أرباح بيع الأصول (إيراد)</label><select id="d-gain"></select></div>
+      <div class="field"><label>حساب خسائر بيع/تخريد الأصول (مصروف)</label><select id="d-loss"></select></div>
+      <div class="hint">يجب تشغيل الإهلاك حتى شهر التصرف أولًا. القيد: مدين المجمّع + المتحصَّل، دائن الأصل بتكلفته، والفرق ربح أو خسارة.</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="saveDispose()">تنفيذ التصرف</button>
+      <button class="btn btn-dark" data-close-modal>إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= مودال الجدول ================= -->
+<div class="modal-overlay" id="schedModal">
+  <div class="modal wide">
+    <div class="modal-head"><h3 id="s-title">جدول الإهلاك</h3><button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <div class="tbl-wrap" style="max-height:55vh;overflow:auto">
+        <table class="tbl" id="s-table">
+          <thead><tr><th>الشهر</th><th class="num">قسط الإهلاك</th><th class="num">مجمع الإهلاك</th><th class="num">صافي القيمة</th><th>النوع</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <a class="btn btn-gold" id="s-export" href="#">📊 تصدير Excel</a>
+      <button class="btn btn-dark" data-close-modal>إغلاق</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+const CAN_WRITE = {{ 'true' if user.role != 'viewer' else 'false' }};
+const IS_ADMIN = {{ 'true' if user.role == 'admin' else 'false' }};
+const METHOD_AR = { straight: 'قسط ثابت', declining: 'قسط متناقص' };
+let CATS = [], ASSETS = [], ACCS = [];
+
+/* ---------- تبويبات ---------- */
+$$('#tabs .tab').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+function showTab(t) {
+  $$('#tabs .tab').forEach(x => x.classList.toggle('active', x.dataset.tab === t));
+  ['register', 'dep', 'cats'].forEach(n => $('#tab-' + n).style.display = n === t ? '' : 'none');
+  if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+  if (t === 'dep') loadRuns();
+}
+
+/* ---------- أدوات ---------- */
+function accOptions(list, selected, blank) {
+  return (blank ? `<option value="">${esc(blank)}</option>` : '') + list.map(a =>
+    `<option value="${a.id}" ${String(a.id) === String(selected) ? 'selected' : ''}>${esc(a.acc_no)} - ${esc(a.name)}</option>`).join('');
+}
+const accOf = type => ACCS.filter(a => a.type === type);
+function thisMonth(offset = 0) {
+  const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + offset);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+function accLabel(no, name) { return no ? `${esc(no)} ${esc(name)}` : '<span class="badge gray">غير محدد</span>'; }
+
+/* ---------- الفئات ---------- */
+async function loadCats() {
+  const d = await api('/api/asset-categories');
+  CATS = d.categories;
+  $('#fl-cat').innerHTML = '<option value="">كل الفئات</option>' + CATS.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('#a-cat').innerHTML = CATS.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  const tb = $('#cat-table tbody');
+  tb.innerHTML = CATS.length ? CATS.map(c => `
+    <tr>
+      <td><b>${esc(c.name)}</b></td>
+      <td class="num">${fmt(c.rate)}</td>
+      <td>${esc(METHOD_AR[c.method] || c.method)}</td>
+      <td>${accLabel(c.asset_no, c.asset_name)}</td>
+      <td>${accLabel(c.accum_no, c.accum_name)}</td>
+      <td>${accLabel(c.expense_no, c.expense_name)}</td>
+      <td class="num">${c.assets_count}</td>
+      <td class="num">${CAN_WRITE ? `
+        <button class="btn btn-sm btn-dark act-btn" title="تعديل" onclick="openCatModal(${c.id})">✏️</button>
+        <button class="btn btn-sm btn-red act-btn" title="حذف" onclick="delCat(${c.id}, '${esc(c.name).replace(/'/g, '')}')">🗑️</button>` : ''}</td>
+    </tr>`).join('') : '<tr><td colspan="8" class="empty-state"><div class="big">🗂️</div>لا توجد فئات</td></tr>';
+  const missing = CATS.filter(c => !c.asset_account_id || !c.accum_account_id || !c.expense_account_id);
+  if (missing.length && CAN_WRITE) toast('بعض الفئات بدون حسابات — حدّدها من تبويب «الفئات» قبل إضافة أصول', 'err');
+}
+
+function openCatModal(id) {
+  const c = id ? CATS.find(x => x.id === id) : null;
+  $('#cat-title').textContent = c ? 'تعديل فئة' : 'فئة جديدة';
+  $('#c-id').value = c ? c.id : '';
+  $('#c-name').value = c ? c.name : '';
+  $('#c-rate').value = c ? c.rate : 10;
+  $('#c-method').value = c ? c.method : 'straight';
+  $('#c-a').innerHTML = accOptions(accOf('أصول'), c && c.asset_account_id, '— اختر —');
+  $('#c-c').innerHTML = accOptions(accOf('أصول'), c && c.accum_account_id, '— اختر —');
+  $('#c-e').innerHTML = accOptions(accOf('مصروفات'), c && c.expense_account_id, '— اختر —');
+  openModal('catModal');
+}
+
+async function saveCat() {
+  const body = {
+    name: $('#c-name').value.trim(), rate: parseFloat($('#c-rate').value),
+    method: $('#c-method').value, asset_account_id: $('#c-a').value,
+    accum_account_id: $('#c-c').value, expense_account_id: $('#c-e').value,
+  };
+  try {
+    const id = $('#c-id').value;
+    await api(id ? '/api/asset-categories/' + id : '/api/asset-categories', { method: id ? 'PUT' : 'POST', body });
+    closeModal('catModal'); toast('تم حفظ الفئة'); await loadCats();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function delCat(id, name) {
+  if (!await confirmDlg(`حذف الفئة «${name}»؟`)) return;
+  try { await api('/api/asset-categories/' + id, { method: 'DELETE' }); toast('تم الحذف'); await loadCats(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- السجل ---------- */
+function qs() {
+  const p = new URLSearchParams();
+  const m = { region: '#fl-region', category_id: '#fl-cat', status: '#fl-status', asof: '#fl-asof', q: '#fl-q' };
+  for (const k in m) { const v = $(m[k]).value.trim(); if (v) p.set(k, v); }
+  return p;
+}
+
+async function loadAssets() {
+  try {
+    const p = qs();
+    const d = await api('/api/assets?' + p);
+    ASSETS = d.assets;
+    $('#c-cost').textContent = fmt(d.totals.cost);
+    $('#c-accum').textContent = fmt(d.totals.accum);
+    $('#c-nbv').textContent = fmt(d.totals.nbv);
+    $('#c-month').textContent = fmt(d.totals.month_dep);
+    $('#export-link').href = '/assets/export.xlsx?' + p;
+    renderGL(d.gl);
+    renderAssets();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function renderGL(gl) {
+  const box = $('#gl-alert');
+  if (!gl) { box.innerHTML = ''; return; }
+  const bad = Math.abs(gl.cost_diff) > 0.01 || Math.abs(gl.accum_diff) > 0.01;
+  box.innerHTML = bad
+    ? `<div class="alert warn" style="font-size:12.5px">⚠️ <b>فرق بين سجل الأصول والأستاذ العام (كل الفروع):</b>
+        التكلفة — الأستاذ ${fmt(gl.gl_cost)} مقابل السجل ${fmt(gl.reg_cost)} (فرق ${fmt(gl.cost_diff)}) ·
+        مجمع الإهلاك — الأستاذ ${fmt(gl.gl_accum)} مقابل السجل ${fmt(gl.reg_accum)} (فرق ${fmt(gl.accum_diff)}).
+        قد يكون سببه أصول مسجّلة في الدفاتر ولم تدخل السجل بعد، أو قيود يدوية على حسابات الأصول.</div>`
+    : `<div class="alert ok" style="font-size:12.5px">✔ سجل الأصول مطابق لأرصدة الأستاذ العام (التكلفة ومجمع الإهلاك).</div>`;
+}
+
+function renderAssets() {
+  const tb = $('#as-table tbody');
+  if (!ASSETS.length) {
+    tb.innerHTML = '<tr><td colspan="11" class="empty-state"><div class="big">🏭</div>لا توجد أصول — أضف أول أصل</td></tr>';
+    $('#as-foot').innerHTML = ''; return;
+  }
+  tb.innerHTML = ASSETS.map(a => {
+    const locked = a.last_period || a.status === 'disposed';
+    return `<tr>
+      <td class="num">${esc(a.code)}</td>
+      <td><b>${esc(a.name)}</b>${a.serial_no ? `<br><small class="hint">${esc(a.serial_no)}</small>` : ''}</td>
+      <td>${esc(a.category_name)}</td>
+      <td><span class="badge region">${esc(a.region)}</span></td>
+      <td class="num">${fmtDate(a.purchase_date)}</td>
+      <td class="num">${fmt(a.cost)}</td>
+      <td class="num">${fmt(a.rate)}%<br><small class="hint">${esc(METHOD_AR[a.method] || a.method)}</small></td>
+      <td class="num">${fmt(a.accum)}</td>
+      <td class="num"><b>${fmt(a.nbv)}</b></td>
+      <td>${a.status === 'disposed' ? `<span class="badge gray">متصرَّف فيه ${fmtDate(a.disposal_date)}</span>` : '<span class="badge posted">نشط</span>'}</td>
+      <td class="num">
+        <button class="btn btn-sm btn-teal act-btn" title="جدول الإهلاك" onclick="showSchedule(${a.id})">📅</button>
+        ${CAN_WRITE ? `
+          <button class="btn btn-sm btn-dark act-btn" title="تعديل" onclick="openAssetModal(${a.id})">✏️</button>
+          ${a.status === 'active' ? `<button class="btn btn-sm btn-gold act-btn" title="بيع / تخريد" onclick="openDispose(${a.id})">💰</button>` : ''}
+          ${a.status === 'disposed' && IS_ADMIN ? `<button class="btn btn-sm btn-gold act-btn" title="إلغاء التصرف" onclick="undoDispose(${a.id})">↩️</button>` : ''}
+          ${!locked ? `<button class="btn btn-sm btn-red act-btn" title="حذف" onclick="delAsset(${a.id}, '${esc(a.code)}')">🗑️</button>` : ''}` : ''}
+      </td></tr>`;
+  }).join('');
+  const t = ASSETS.reduce((s, a) => (a.cost ? { c: s.c + a.cost, a: s.a + a.accum, n: s.n + a.nbv } : s), { c: 0, a: 0, n: 0 });
+  $('#as-foot').innerHTML = `<tr><td colspan="5">الإجمالي</td><td class="num">${fmt(t.c)}</td><td></td><td class="num">${fmt(t.a)}</td><td class="num">${fmt(t.n)}</td><td colspan="2"></td></tr>`;
+}
+
+['#fl-region', '#fl-cat', '#fl-status', '#fl-asof'].forEach(s => $(s).addEventListener('change', loadAssets));
+let qTimer; $('#fl-q').addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(loadAssets, 300); });
+
+/* ---------- مودال الأصل ---------- */
+function onCatChange() {
+  const c = CATS.find(x => String(x.id) === $('#a-cat').value);
+  if (!c) return;
+  if (!$('#a-id').value) { $('#a-rate').value = c.rate; $('#a-method').value = c.method; }
+  $('#a-accs').innerHTML = `الحسابات: أصل <b>${accLabel(c.asset_no, c.asset_name)}</b> · مجمّع <b>${accLabel(c.accum_no, c.accum_name)}</b> · مصروف <b>${accLabel(c.expense_no, c.expense_name)}</b>`;
+}
+function onPDate() { if (!$('#a-id').value || !$('#a-dstart').value) $('#a-dstart').value = $('#a-pdate').value.slice(0, 7); }
+
+async function openAssetModal(id) {
+  const a = id ? ASSETS.find(x => x.id === id) : null;
+  if (!CATS.length) return toast('أضف فئة أصول أولًا', 'err');
+  $('#as-title').textContent = a ? 'تعديل أصل' : 'أصل جديد';
+  $('#a-id').value = a ? a.id : '';
+  $('#a-cat').value = a ? a.category_id : CATS[0].id;
+  $('#a-name').value = a ? a.name : '';
+  $('#a-region').value = a ? a.region : $('#a-region').options[0].value;
+  $('#a-pdate').value = a ? a.purchase_date : '';
+  $('#a-dstart').value = a ? a.dep_start : '';
+  $('#a-cost').value = a ? a.cost : '';
+  $('#a-salv').value = a ? a.salvage_value : 0;
+  $('#a-open').value = a ? a.opening_accum : 0;
+  $('#a-serial').value = a ? a.serial_no : '';
+  $('#a-loc').value = a ? a.location : '';
+  $('#a-notes').value = a ? a.notes : '';
+  onCatChange();
+  if (a) { $('#a-rate').value = a.rate; $('#a-method').value = a.method; }
+  if (!a) { try { $('#a-code').value = ''; $('#a-code').placeholder = (await api('/api/assets/next-code')).code; } catch (e) {} }
+  else $('#a-code').value = a.code;
+  const locked = !!(a && (a.last_period || a.status === 'disposed'));
+  $('#a-lock').style.display = locked ? '' : 'none';
+  ['#a-cat', '#a-pdate', '#a-dstart', '#a-cost', '#a-salv', '#a-open', '#a-rate', '#a-method'].forEach(s => $(s).disabled = locked);
+  $('#a-purchase-box').style.display = a ? 'none' : '';
+  $('#a-mkentry').checked = false; $('#a-pay-wrap').style.display = 'none';
+  $('#a-pay').innerHTML = accOptions(ACCS.filter(x => ['أصول', 'خصوم'].includes(x.type)), '', '— اختر حساب السداد —');
+  openModal('assetModal');
+}
+
+async function saveAsset() {
+  const body = {
+    category_id: $('#a-cat').value, name: $('#a-name').value.trim(), code: $('#a-code').value.trim(),
+    region: $('#a-region').value, purchase_date: $('#a-pdate').value, dep_start: $('#a-dstart').value,
+    cost: $('#a-cost').value, salvage_value: $('#a-salv').value, opening_accum: $('#a-open').value,
+    rate: $('#a-rate').value, method: $('#a-method').value, serial_no: $('#a-serial').value,
+    location: $('#a-loc').value, notes: $('#a-notes').value,
+    create_entry: $('#a-mkentry').checked, pay_account_id: $('#a-pay').value,
+  };
+  try {
+    const id = $('#a-id').value;
+    const r = await api(id ? '/api/assets/' + id : '/api/assets', { method: id ? 'PUT' : 'POST', body });
+    closeModal('assetModal');
+    toast(id ? 'تم تعديل الأصل' : `تمت إضافة الأصل ${r.code}` + (r.purchase_entry ? ' وتسجيل قيد الشراء' : ''));
+    loadAssets();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function delAsset(id, code) {
+  if (!await confirmDlg(`حذف الأصل ${code}؟`)) return;
+  try {
+    const r = await api('/api/assets/' + id, { method: 'DELETE' });
+    toast('تم حذف الأصل' + (r.purchase_entry_kept ? ' — قيد الشراء لم يُحذف، راجعه في دفتر اليومية' : ''));
+    loadAssets();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- الجدول ---------- */
+async function showSchedule(id) {
+  try {
+    const d = await api(`/api/assets/${id}/schedule`);
+    $('#s-title').textContent = `جدول إهلاك ${d.asset.code} — ${d.asset.name}`;
+    $('#s-export').href = `/assets/${id}/schedule.xlsx`;
+    $('#s-table tbody').innerHTML = d.rows.length ? d.rows.map(r => `
+      <tr${r.actual ? '' : ' style="opacity:.75"'}>
+        <td class="num">${esc(r.period)}</td><td class="num">${fmt(r.amount)}</td>
+        <td class="num">${fmt(r.accum)}</td><td class="num">${fmt(r.nbv)}</td>
+        <td>${r.actual ? '<span class="badge posted">فعلي</span>' : '<span class="badge gray">متوقع</span>'}</td>
+      </tr>`).join('') : '<tr><td colspan="5" class="empty-state">لا توجد أقساط</td></tr>';
+    openModal('schedModal');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- التصرف ---------- */
+function openDispose(id) {
+  const a = ASSETS.find(x => x.id === id);
+  if (!a) return;
+  $('#d-id').value = id;
+  $('#d-title').textContent = `بيع / تخريد — ${a.code}`;
+  $('#d-info').innerHTML = `${esc(a.name)} · التكلفة ${fmt(a.cost)} · المجمّع ${fmt(a.accum)} · صافي القيمة <b>${fmt(a.nbv)}</b>`;
+  $('#d-date').value = new Date().toISOString().slice(0, 10);
+  $('#d-amt').value = 0;
+  const pick = (list, no) => (list.find(x => x.acc_no === no) || {}).id || '';
+  $('#d-pay').innerHTML = accOptions(ACCS.filter(x => x.type === 'أصول'), '', '— لا يوجد (تخريد) —');
+  $('#d-gain').innerHTML = accOptions(accOf('إيرادات'), pick(accOf('إيرادات'), '4102'), '— اختر —');
+  $('#d-loss').innerHTML = accOptions(accOf('مصروفات'), pick(accOf('مصروفات'), '5113'), '— اختر —');
+  openModal('dispModal');
+}
+
+async function saveDispose() {
+  const id = $('#d-id').value;
+  const body = { date: $('#d-date').value, proceeds: $('#d-amt').value, proceeds_account_id: $('#d-pay').value,
+                 gain_account_id: $('#d-gain').value, loss_account_id: $('#d-loss').value };
+  try {
+    const r = await api(`/api/assets/${id}/dispose`, { method: 'POST', body });
+    closeModal('dispModal');
+    toast(`تم ${r.kind} الأصل — قيد ${r.movement_no} — ${r.gain >= 0 ? 'ربح' : 'خسارة'} ${fmt(Math.abs(r.gain))}`);
+    loadAssets();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function undoDispose(id) {
+  if (!await confirmDlg('إلغاء التصرف سيحذف قيد البيع/التخريد ويعيد الأصل نشطًا. متابعة؟')) return;
+  try { await api(`/api/assets/${id}/undo-dispose`, { method: 'POST' }); toast('تم إلغاء التصرف'); loadAssets(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- الإهلاك ---------- */
+let LAST_PREVIEW = null;
+
+async function previewDep() {
+  const upto = $('#dp-upto').value;
+  if (!upto) return toast('اختر الشهر أولًا', 'err');
+  try {
+    const p = new URLSearchParams({ upto });
+    if ($('#dp-region').value) p.set('region', $('#dp-region').value);
+    const d = await api('/api/depreciation/preview?' + p);
+    LAST_PREVIEW = d;
+    const box = $('#dp-preview');
+    if (!d.groups.length) { box.innerHTML = '<div class="alert ok">✔ لا يوجد إهلاك مستحق حتى هذا الشهر.</div>'; return; }
+    box.innerHTML = `
+      <div class="tbl-wrap"><table class="tbl">
+        <thead><tr><th>الشهر</th><th>الفرع</th><th class="num">عدد الأصول</th><th class="num">إجمالي الإهلاك</th></tr></thead>
+        <tbody>${d.groups.map(g => `<tr><td class="num">${esc(g.period)}</td><td><span class="badge region">${esc(g.region)}</span></td>
+          <td class="num">${g.count}</td><td class="num">${fmt(g.total)}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td colspan="3">الإجمالي (${d.groups.length} قيد على ${d.months} شهر)</td><td class="num">${fmt(d.total)}</td></tr></tfoot>
+      </table></div>
+      ${CAN_WRITE ? `<div class="toolbar" style="margin-top:12px">
+        <button class="btn btn-gold" onclick="runDep(false)">✅ تنفيذ وترحيل القيود</button>
+        <button class="btn btn-dark" onclick="runDep(true)">📝 تنفيذ كمسودة</button></div>` : ''}`;
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function runDep(asDraft) {
+  const n = LAST_PREVIEW ? LAST_PREVIEW.groups.length : 0;
+  if (!await confirmDlg(`سيتم إنشاء ${n} قيد إهلاك ${asDraft ? '(مسودة)' : 'ومرحَّلة'} بإجمالي ${fmt(LAST_PREVIEW.total)}. متابعة؟`)) return;
+  try {
+    const r = await api('/api/depreciation/run', { method: 'POST', body: {
+      upto: $('#dp-upto').value, region: $('#dp-region').value, as_draft: asDraft } });
+    toast(r.message || `تم إنشاء ${r.created.length} قيد إهلاك — إجمالي ${fmt(r.total)}`);
+    $('#dp-preview').innerHTML = '';
+    loadRuns(); loadAssets();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function loadRuns() {
+  try {
+    const p = new URLSearchParams(); if ($('#rn-region').value) p.set('region', $('#rn-region').value);
+    const d = await api('/api/depreciation/runs?' + p);
+    $('#rn-table tbody').innerHTML = d.runs.length ? d.runs.map(r => `
+      <tr><td class="num">${esc(r.period)}</td><td><span class="badge region">${esc(r.region)}</span></td>
+        <td class="num"><a href="/journal?q=${encodeURIComponent(r.movement_no)}" style="color:var(--gold)">${esc(r.movement_no)}</a></td>
+        <td class="num">${r.assets}</td><td class="num">${fmt(r.total)}</td>
+        <td>${r.status === 'posted' ? '<span class="badge posted">مرحل</span>' : '<span class="badge draft">مسودة</span>'}</td>
+        <td class="num">${CAN_WRITE ? `<button class="btn btn-sm btn-red act-btn" title="إلغاء إهلاك هذا الشهر" onclick="cancelRun('${esc(r.period)}', '${esc(r.region).replace(/'/g, "\\'")}')">↩️ إلغاء</button>` : ''}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="empty-state"><div class="big">🧮</div>لم يُنفَّذ إهلاك بعد</td></tr>';
+  } catch (e) { toast(e.message, 'err'); }
+}
+$('#rn-region').addEventListener('change', loadRuns);
+
+async function cancelRun(period, region) {
+  if (!await confirmDlg(`إلغاء إهلاك شهر ${period} — ${region}؟ سيُحذف قيد الإهلاك وأقساطه (ويجب إلغاء الأحدث أولًا).`)) return;
+  try { const r = await api('/api/depreciation/cancel', { method: 'POST', body: { period, region } });
+        toast(`تم إلغاء إهلاك ${r.assets} أصل`); loadRuns(); loadAssets(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- استيراد من Excel ---------- */
+function openImport() { $('#im-file').value = ''; $('#im-result').innerHTML = ''; $('#im-save').style.display = 'none'; openModal('impModal'); }
+
+async function runImport(dry) {
+  const f = $('#im-file').files[0];
+  if (!f) return toast('اختر ملفًا أولًا', 'err');
+  if (!dry && !await confirmDlg('سيتم حفظ الأصول الصحيحة فقط وتخطي الصفوف الفيها أخطاء. متابعة؟')) return;
+  const fd = new FormData();
+  fd.append('file', f); fd.append('dry', dry ? '1' : '0'); fd.append('legacy_start', $('#im-legacy').value);
+  try {
+    const res = await fetch('/api/assets/import', { method: 'POST', body: fd });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'فشل الاستيراد');
+    let h = '';
+    if (!dry) {
+      h += `<div class="alert ok">✔ تم استيراد <b>${d.added}</b> أصل بإجمالي تكلفة ${fmt(d.total_cost)}${d.skipped ? ` — وتخطي ${d.skipped} صف` : ''}</div>`;
+      toast('تم استيراد الأصول'); $('#im-save').style.display = 'none'; loadAssets();
+    } else {
+      h += d.valid
+        ? `<div class="alert ok">جاهز للاستيراد: <b>${d.valid}</b> أصل بإجمالي تكلفة <b>${fmt(d.total_cost)}</b>${d.skipped ? ` · سيتم تخطي <b>${d.skipped}</b> صف` : ''}</div>`
+        : '<div class="alert err">لا توجد صفوف صالحة للاستيراد</div>';
+      $('#im-save').style.display = d.valid ? '' : 'none';
+    }
+    if (d.errors.length) h += `<div class="alert err" style="font-size:12.5px"><b>صفوف متخطاة:</b><br>${d.errors.map(esc).join('<br>')}${d.more_errors ? `<br>… و${d.more_errors} أخطاء أخرى` : ''}</div>`;
+    if (d.warnings.length) h += `<div class="alert warn" style="font-size:12.5px"><b>تنبيهات:</b><br>${d.warnings.map(esc).join('<br>')}</div>`;
+    if (dry && d.preview.length) h += `<div class="tbl-wrap" style="max-height:34vh;overflow:auto"><table class="tbl">
+      <thead><tr><th>صف</th><th>الكود</th><th>الأصل</th><th>الفئة</th><th>الفرع</th><th>تاريخ الشراء</th><th class="num">التكلفة</th><th class="num">النسبة</th><th class="num">مجمع سابق</th><th>بداية الإهلاك</th></tr></thead>
+      <tbody>${d.preview.map(r => `<tr><td class="num">${r.row}</td><td class="num">${esc(r.code)}</td><td>${esc(r.name)}</td><td>${esc(r.category)}</td>
+        <td>${esc(r.region)}</td><td class="num">${fmtDate(r.purchase_date)}</td><td class="num">${fmt(r.cost)}</td>
+        <td class="num">${fmt(r.rate)}%</td><td class="num">${r.accum ? fmt(r.accum) : ''}</td><td class="num">${esc(r.dep_start)}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#im-result').innerHTML = h;
+  } catch (e) { $('#im-result').innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- تشغيل ---------- */
+(async function () {
+  $('#dp-upto').value = thisMonth(-1);
+  try { ACCS = (await api('/api/accounts?postable=1')).accounts; } catch (e) {}
+  await loadCats();
+  await loadAssets();
+  const h = location.hash.slice(1);
+  if (['register', 'dep', 'cats'].includes(h)) showTab(h);
+})();
+</script>
+{% endblock %}

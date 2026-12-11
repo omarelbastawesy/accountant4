@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ spec.title }} {{ number }}</title>
+<style>
+@font-face { font-family:'Tajawal'; font-weight:400; src:url('/static/fonts/tajawal-arabic-400-normal.woff2') format('woff2'); unicode-range:U+0600-06FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family:'Tajawal'; font-weight:400; src:url('/static/fonts/tajawal-latin-400-normal.woff2') format('woff2'); unicode-range:U+0000-00FF; }
+@font-face { font-family:'Tajawal'; font-weight:700; src:url('/static/fonts/tajawal-arabic-700-normal.woff2') format('woff2'); unicode-range:U+0600-06FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family:'Tajawal'; font-weight:700; src:url('/static/fonts/tajawal-latin-700-normal.woff2') format('woff2'); unicode-range:U+0000-00FF; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:'Tajawal','Segoe UI',Tahoma,sans-serif; color:#111; background:#e9ecf1; font-size:13.5px; line-height:1.6; }
+.bar { max-width:210mm; margin:14px auto 0; display:flex; gap:8px; }
+.bar button, .bar a { font-family:inherit; font-size:14px; padding:8px 18px; border-radius:8px; border:1px solid #999; background:#fff; cursor:pointer; text-decoration:none; color:#111; }
+.bar .pri { background:#14213d; color:#fff; border-color:#14213d; }
+.page { width:210mm; min-height:297mm; margin:12px auto; background:#fff; padding:16mm 15mm; box-shadow:0 4px 24px rgba(0,0,0,.15); position:relative; }
+.head { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:3px solid #14213d; padding-bottom:12px; }
+.co h1 { font-size:22px; color:#14213d; }
+.co div { color:#444; font-size:12px; }
+.doc-title { text-align:left; }
+.doc-title h2 { font-size:24px; color:#14213d; }
+.doc-title div { font-size:12.5px; color:#333; }
+.draft { position:absolute; top:42%; right:50%; transform:translate(50%,-50%) rotate(-24deg); font-size:90px; color:rgba(200,0,0,.08); font-weight:700; pointer-events:none; }
+.meta { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin:16px 0; }
+.box { border:1px solid #ccd; border-radius:8px; padding:10px 14px; }
+.box h4 { font-size:12px; color:#667; margin-bottom:4px; }
+.box b { font-size:15px; }
+table { width:100%; border-collapse:collapse; margin-top:6px; }
+th { background:#14213d; color:#fff; padding:8px 8px; font-size:12.5px; text-align:right; }
+td { padding:8px; border-bottom:1px solid #dde; vertical-align:top; }
+td.n, th.n { text-align:center; font-variant-numeric:tabular-nums; }
+.spec { color:#666; font-size:11.5px; }
+.tot { width:280px; margin:14px auto 0 0; }
+.tot div { display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px dashed #ccd; }
+.tot .g { font-size:16px; font-weight:700; color:#14213d; border-bottom:2px solid #14213d; padding:8px 0; }
+.notes { margin-top:16px; font-size:12.5px; color:#333; }
+.foot { position:absolute; bottom:10mm; right:15mm; left:15mm; text-align:center; color:#667; font-size:11.5px; border-top:1px solid #dde; padding-top:6px; }
+@media print { body { background:#fff; } .bar { display:none; } .page { margin:0; box-shadow:none; width:auto; min-height:auto; padding:10mm 4mm 22mm; } .foot { position:fixed; bottom:4mm; } }
+@page { size:A4; margin:8mm; }
+</style>
+</head>
+<body>
+<div class="bar"><button class="pri" onclick="window.print()">🖨️ طباعة / حفظ PDF</button><button onclick="window.close()">إغلاق</button></div>
+<div class="page">
+  {% if draft %}<div class="draft">مسودة</div>{% endif %}
+  <div class="head">
+    <div class="co">
+      <h1>{{ company_name }}</h1>
+      {% if co.company_address %}<div>{{ co.company_address }}</div>{% endif %}
+      {% if co.company_phone %}<div>هاتف: <span dir="ltr">{{ co.company_phone }}</span></div>{% endif %}
+      {% if co.company_tax_no %}<div>الرقم الضريبي: {{ co.company_tax_no }}</div>{% endif %}
+    </div>
+    <div class="doc-title">
+      <h2>{{ spec.title }}</h2>
+      <div>رقم: <b>{{ number }}</b></div>
+      <div>التاريخ: <b>{{ doc_date[8:10] }}/{{ doc_date[5:7] }}/{{ doc_date[0:4] }}</b></div>
+      {% if p.due_date %}<div>{{ 'موعد التسليم المطلوب' if doc in ('rfq','po') else 'موعد التسليم' }}: <b>{{ p.due_date[8:10] }}/{{ p.due_date[5:7] }}/{{ p.due_date[0:4] }}</b></div>{% endif %}
+    </div>
+  </div>
+
+  <div class="meta">
+    <div class="box">
+      <h4>{{ 'السادة / ' if doc in ('quote','invoice') else 'إلى السادة / ' }}{{ 'العميل' if p.kind == 'client' else 'المورد' }}</h4>
+      <b>{{ party.name }}</b>
+      {% if party.contact_person %}<div>عناية: {{ party.contact_person }}</div>{% endif %}
+      {% if party.address %}<div class="spec">{{ party.address }}</div>{% endif %}
+      {% if party.tax_no %}<div class="spec">الرقم الضريبي: {{ party.tax_no }}</div>{% endif %}
+    </div>
+    <div class="box">
+      <h4>البيان</h4>
+      <b>{{ p.title }}</b>
+      {% if p.kind == 'client' and p.customer_ref %}<div>مرجعكم: {{ p.customer_ref }}</div>{% endif %}
+      {% if doc in ('rfq','po') %}<div class="spec">مرجعنا: {{ p.code }}</div>{% endif %}
+      {% if doc == 'invoice' %}<div class="spec">مرجع المشروع: {{ p.code }}</div>{% endif %}
+      {% if doc == 'po' and p.customer_ref %}<div>مرجع عرضكم: {{ p.customer_ref }}</div>{% endif %}
+    </div>
+  </div>
+
+  <table>
+    <thead><tr>
+      <th class="n" style="width:34px">#</th>
+      {% if has_dept and spec.kind == 'client' %}<th style="width:90px">القسم</th>{% endif %}
+      <th>الصنف / المواصفات</th><th class="n" style="width:60px">الوحدة</th><th class="n" style="width:70px">الكمية</th>
+      {% if spec.prices %}<th class="n" style="width:90px">سعر الوحدة</th><th class="n" style="width:100px">الإجمالي</th>{% endif %}
+    </tr></thead>
+    <tbody>
+    {% for i in items %}
+      <tr>
+        <td class="n">{{ loop.index }}</td>
+        {% if has_dept and spec.kind == 'client' %}<td>{{ i.department }}</td>{% endif %}
+        <td><b>{{ i.description }}</b>{% if i.specs %}<div class="spec">{{ i.specs }}</div>{% endif %}</td>
+        <td class="n">{{ i.unit }}</td>
+        <td class="n">{{ '{:,.2f}'.format(i.qty).rstrip('0').rstrip('.') }}</td>
+        {% if spec.prices %}<td class="n">{{ '{:,.2f}'.format(i.unit_price) }}</td><td class="n">{{ '{:,.2f}'.format(i.qty * i.unit_price) }}</td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  {% if spec.prices %}
+  <div class="tot">
+    <div><span>المجموع</span><span>{{ '{:,.2f}'.format(t.subtotal) }}</span></div>
+    {% if t.discount %}<div><span>الخصم</span><span>- {{ '{:,.2f}'.format(t.discount) }}</span></div>{% endif %}
+    {% if t.tax %}<div><span>ضريبة القيمة المضافة {{ p.tax_rate|round(2) }}%</span><span>{{ '{:,.2f}'.format(t.tax) }}</span></div>{% endif %}
+    <div class="g"><span>الإجمالي ({{ p.currency }})</span><span>{{ '{:,.2f}'.format(t.total) }}</span></div>
+    {% if doc == 'invoice' and payments_total %}
+      <div><span>المدفوع</span><span>{{ '{:,.2f}'.format(payments_total) }}</span></div>
+      <div><span>المتبقي</span><span>{{ '{:,.2f}'.format(t.total - payments_total) }}</span></div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="notes">
+    {% if doc == 'quote' %}<b>ملاحظات:</b> العرض ساري لمدة ١٥ يومًا من تاريخه. الأسعار بعملة {{ p.currency }}.{% endif %}
+    {% if doc == 'rfq' %}<b>برجاء التكرم بموافاتنا بأفضل الأسعار ومدة التوريد وشروط الدفع للأصناف الموضحة أعلاه.</b>{% endif %}
+    {% if p.notes and doc in ('quote','po') %}<div style="margin-top:6px">{{ p.notes }}</div>{% endif %}
+  </div>
+
+  <div class="foot">{{ co.footer }}</div>
+</div>
+</body>
+</html>

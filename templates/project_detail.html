@@ -1,0 +1,352 @@
+{% extends "base.html" %}
+{% set is_client = (kind == 'client') %}
+{% block title %}{{ code }}{% endblock %}
+{% block page_title %}<a href="{{ '/clients' if is_client else '/suppliers' }}" style="color:var(--muted);text-decoration:none">{{ 'العملاء' if is_client else 'الموردون' }}</a> ‹ {{ code }}{% endblock %}
+{% block content %}
+<div id="pd-root"><div class="empty-state"><div class="big">⏳</div>جاري التحميل…</div></div>
+
+<!-- تعديل البيانات -->
+<div class="modal-overlay" id="infoModal"><div class="modal">
+  <div class="modal-head"><h3>تعديل بيانات المشروع</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body"><div class="grid-2">
+    <div class="field" style="grid-column:1/-1"><label>العنوان *</label><input id="e-title" type="text"></div>
+    <div class="field"><label>الفرع</label><select id="e-region">{% for r in REGIONS %}<option>{{ r }}</option>{% endfor %}</select></div>
+    <div class="field"><label>{{ 'العميل' if is_client else 'المورد' }}</label><select id="e-party"></select></div>
+    {% if not is_client %}<div class="field" style="grid-column:1/-1"><label>المشروع يخص</label><select id="e-forclient"></select></div>{% endif %}
+    <div class="field"><label>تاريخ البدء</label><input id="e-start" type="date"></div>
+    <div class="field"><label>موعد التسليم</label><input id="e-due" type="date"></div>
+    <div class="field"><label>العملة</label><input id="e-cur" type="text" maxlength="5"></div>
+    <div class="field"><label>سعر الصرف (لو العملة غير الأساسية)</label><input id="e-rate" type="number" step="any" min="0"></div>
+    <div class="field"><label>ضريبة %</label><input id="e-tax" type="number" step="any" min="0" max="100"></div>
+    <div class="field"><label>خصم (مبلغ)</label><input id="e-disc" type="number" step="any" min="0"></div>
+    <div class="field"><label>{{ 'رقم أمر الشراء / مرجع العميل' if is_client else 'مرجع المورد' }}</label><input id="e-ref" type="text"></div>
+    <div class="field"><label>ملاحظات</label><input id="e-notes" type="text"></div>
+  </div><div id="e-lock" class="alert warn" style="display:none;font-size:12.5px">الفاتورة صادرة — العملة والخصم والضريبة والفرع والطرف مقفولة. ألغِ الفاتورة لو محتاج تعدّلها.</div></div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="saveInfo()">💾 حفظ</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- تعديل الأصناف -->
+<div class="modal-overlay" id="itemsModal"><div class="modal wide">
+  <div class="modal-head"><h3>تعديل الأصناف والأسعار</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body"><div class="lines-editor" id="it-box" style="padding:8px"></div></div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="saveItems()">💾 حفظ الأصناف</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- تغيير الحالة -->
+<div class="modal-overlay" id="statusModal"><div class="modal">
+  <div class="modal-head"><h3>تحديث حالة المشروع</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body">
+    <div class="field"><label>الحالة الجديدة</label><select id="s-status"></select></div>
+    <div class="field"><label>ملاحظة (اختياري — تظهر في سجل التحديثات)</label><input id="s-note" type="text" placeholder="مثال: تمت الموافقة هاتفيًا من أ/ محمد"></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="saveStatus()">✔ تحديث</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- إصدار فاتورة -->
+<div class="modal-overlay" id="invModal"><div class="modal">
+  <div class="modal-head"><h3 id="inv-title">إصدار الفاتورة النهائية</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body">
+    <div class="field"><label>تاريخ الفاتورة</label><input id="inv-date" type="date"></div>
+    {% if not is_client %}<div class="field"><label>رقم فاتورة المورد</label><input id="inv-no" type="text" placeholder="الرقم المكتوب على فاتورة المورد"></div>{% endif %}
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:700"><input type="checkbox" id="inv-post" style="width:auto" checked> ترحيل قيد يومية تلقائي</label>
+    <div class="hint" id="inv-hint" style="margin-top:6px"></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="issueInvoice()">🧾 إصدار</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- دفعة -->
+<div class="modal-overlay" id="payModal"><div class="modal">
+  <div class="modal-head"><h3>{{ '💵 تسجيل تحصيل من العميل' if is_client else '💵 تسجيل سداد للمورد' }}</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body"><div class="grid-2">
+    <div class="field"><label>التاريخ</label><input id="pay-date" type="date"></div>
+    <div class="field"><label>المبلغ <span id="pay-cur"></span></label><input id="pay-amt" type="number" step="any" min="0"></div>
+    <div class="field" style="grid-column:1/-1"><label>{{ 'استلمنا في' if is_client else 'سددنا من' }}</label><select id="pay-cash"></select></div>
+    <div class="field" style="grid-column:1/-1"><label>ملاحظة</label><input id="pay-note" type="text" placeholder="رقم الشيك / التحويل"></div>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:700"><input type="checkbox" id="pay-post" style="width:auto" checked> ترحيل قيد يومية تلقائي</label></div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="savePayment()">💾 حفظ</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- تفريع لمورد -->
+<div class="modal-overlay" id="outModal"><div class="modal">
+  <div class="modal-head"><h3>🏭 طلب أصناف من مورد</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body">
+    <div class="hint" style="margin-bottom:10px">هيتعمل مشروع مورد مستقل مرتبط بالمشروع ده، والمورد مش هيشوف أي بيانات عن العميل.</div>
+    <div class="field"><label>المورد *</label><select id="o-sup"></select></div>
+    <div class="field"><label>الأصناف المطلوب تصنيعها عند المورد *</label><div class="pick-list" id="o-items"></div></div>
+    <div class="grid-2">
+      <div class="field"><label>عنوان طلب السعر (يظهر للمورد)</label><input id="o-title" type="text" placeholder="تلقائي"></div>
+      <div class="field"><label>موعد التسليم المطلوب</label><input id="o-due" type="date"></div>
+    </div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="saveOutsource()">📨 إنشاء طلب السعر</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+
+<!-- رفع ملف -->
+<div class="modal-overlay" id="fileModal"><div class="modal">
+  <div class="modal-head"><h3>📎 إرفاق ملف</h3><button class="modal-close" data-close-modal>×</button></div>
+  <div class="modal-body">
+    <div class="field"><label>نوع الملف</label><select id="f-kind">
+      <option value="pdf">ملف PDF</option><option value="quotation">{{ 'عرض سعر' if not is_client else 'عرض سعر موقّع / موافقة العميل' }}</option><option value="invoice">فاتورة</option><option value="other">ملف آخر (صورة / Excel / Word)</option></select></div>
+    <div class="field"><label>الملف (حتى 10 ميجا)</label><input id="f-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.docx,.doc,.csv"></div>
+  </div>
+  <div class="modal-foot"><button class="btn btn-gold" onclick="uploadFile()">⬆️ رفع</button><button class="btn btn-dark" data-close-modal>إلغاء</button></div>
+</div></div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/projects.js') }}"></script>
+<script>
+const PID = {{ pid }}, KIND = '{{ kind }}';
+const CAN_WRITE = {{ 'true' if user.role != 'viewer' else 'false' }};
+const IS_ADMIN = {{ 'true' if user.role == 'admin' else 'false' }};
+let D = null;
+const kb = KIND === 'client';
+
+async function load() {
+  await prjMeta();
+  D = await api('/api/projects/' + PID);
+  render();
+}
+
+function render() {
+  const p = D.project, t = D.totals || D.project.totals, cur = p.currency;
+  const closed = D.closed.includes(p.status);
+  const idx = D.status_flow.findIndex(s => s.key === p.status);
+  const mainFlow = D.status_flow.filter(s => !['rejected', 'cancelled'].includes(s.key));
+  const mi = mainFlow.findIndex(s => s.key === p.status);
+
+  const stepper = mainFlow.map((s, i) => {
+    const cls = mi < 0 ? '' : (i < mi ? 'done' : (i === mi ? 'current' : ''));
+    return `<div class="step ${cls} ${CAN_WRITE ? 'clickable' : ''}" ${CAN_WRITE ? `onclick="openStatus('${s.key}')"` : ''}>
+      <div class="dot">${cls === 'done' ? '✔' : i + 1}</div><div class="lb">${esc(s.label)}</div></div>`;
+  }).join('');
+
+  const forClient = !kb ? (p.for_client_name ? `<span class="badge tag-client">يخص العميل: ${esc(p.for_client_name)}</span>` +
+      (p.source_id ? ` <a class="link-chip" href="/projects/${p.source_id}">🔗 ${esc(p.source_code)}</a>` : '') : '<span class="badge tag-direct">يخص الشركة مباشرة</span>') : '';
+  const src = '';
+
+  /* أزرار الإجراءات */
+  const acts = [];
+  if (CAN_WRITE) {
+    acts.push(`<button class="btn btn-dark btn-sm" onclick="openInfo()">✏️ تعديل البيانات</button>`);
+    acts.push(`<button class="btn btn-dark btn-sm" onclick="openItems()">📝 الأصناف والأسعار</button>`);
+  }
+  if (kb) {
+    acts.push(`<button class="btn btn-gold btn-sm" onclick="printDoc('quote')">🖨️ عرض السعر</button>`);
+    if (p.invoice_no) acts.push(`<a class="btn btn-gold btn-sm" target="_blank" href="/projects/${PID}/print/invoice">🧾 الفاتورة النهائية ${esc(p.invoice_no)}</a>`);
+    else if (CAN_WRITE) acts.push(`<button class="btn btn-teal btn-sm" onclick="openInvoice()">🧾 إصدار الفاتورة النهائية</button>`);
+    if (CAN_WRITE) acts.push(`<button class="btn btn-dark btn-sm" onclick="openOutsource()">🏭 طلب من مورد</button>`);
+  } else {
+    acts.push(`<a class="btn btn-gold btn-sm" target="_blank" href="/projects/${PID}/print/rfq">🖨️ طلب سعر للمورد</a>`);
+    acts.push(`<a class="btn btn-gold btn-sm" target="_blank" href="/projects/${PID}/print/po">🖨️ أمر توريد</a>`);
+    if (!p.invoice_no && CAN_WRITE) acts.push(`<button class="btn btn-teal btn-sm" onclick="openInvoice()">🧾 تسجيل فاتورة المورد</button>`);
+  }
+  if (CAN_WRITE) acts.push(`<button class="btn btn-dark btn-sm" onclick="openFile()">📎 إرفاق ملف</button>`);
+  if (CAN_WRITE && p.invoice_no) acts.push(`<button class="btn btn-red btn-sm" onclick="cancelInvoice()">إلغاء الفاتورة</button>`);
+  if (IS_ADMIN) acts.push(`<button class="btn btn-red btn-sm" onclick="delProject()">🗑️ حذف</button>`);
+
+  /* الأصناف */
+  const showDept = D.items.some(i => i.department);
+  const itemsRows = D.items.map((i, n) => `<tr>
+    <td>${n + 1}</td>${showDept ? `<td>${i.department ? `<span class="badge gray">${esc(i.department)}</span>` : ''}</td>` : ''}
+    <td><b>${esc(i.description)}</b>${i.outsourced ? ' <span class="badge tag-direct">عند مورد</span>' : ''}${i.specs ? `<div class="sub-line">${esc(i.specs)}</div>` : ''}</td>
+    <td>${esc(i.unit || '')}</td><td class="num">${fmt(i.qty).replace(/\.00$/, '')}</td>
+    <td class="num">${fmt(i.unit_price)}</td><td class="num"><b>${fmt(i.qty * i.unit_price)}</b></td></tr>`).join('');
+
+  /* مدفوعات */
+  const payRows = D.payments.map(x => `<tr><td>${fmtDate(x.pay_date)}</td><td>${esc(x.account_name || '—')}</td><td>${esc(x.note || '')}</td>
+    <td class="num"><b>${fmt(x.amount)}</b></td><td>${CAN_WRITE ? `<button class="act-btn" style="color:var(--red)" onclick="delPayment(${x.id})">حذف</button>` : ''}</td></tr>`).join('');
+
+  const children = D.children.length ? `<div class="panel"><div class="panel-head"><h3>🏭 طلبات التوريد المتفرعة (موردون)</h3></div><div class="panel-body">
+    ${D.children.map(c => `<a class="link-chip" href="/projects/${c.id}">${esc(c.code)} · ${esc(c.party_name)} ${stBadge('supplier', c.status)} ${c.total ? '· ' + fmt(c.total) + ' ' + esc(c.currency) : ''}</a>`).join('<br>')}</div></div>` : '';
+  const margin = D.margin ? `<div class="panel"><div class="panel-head"><h3>📈 هامش الربح (بعد تكلفة التوريد الخارجي)</h3></div><div class="panel-body">
+    <div class="info-grid"><div><div class="k">إيراد المشروع (قبل الضريبة)</div><div class="v">${fmt(D.margin.revenue)} ${esc(D.margin.currency)}</div></div>
+    <div><div class="k">تكلفة الموردين</div><div class="v" style="color:var(--red)">${fmt(D.margin.supplier_cost)}</div></div>
+    <div><div class="k">الهامش</div><div class="v" style="color:var(--green)">${fmt(D.margin.gross)}</div></div></div>
+    <div class="hint" style="margin-top:8px">لا يشمل تكلفة التصنيع الداخلي.</div></div></div>` : '';
+
+  const timeline = D.updates.map(u => `<div class="tl-item ${esc(u.kind)}"><div class="tx">${esc(u.text)}</div><div class="mt">${esc(u.user)} · ${esc((u.at || '').slice(0, 16).replace('T', ' '))}</div></div>`).join('');
+  const files = D.files.length ? D.files.map(f => `<div class="file-row"><span>${f.filename.toLowerCase().endsWith('.pdf') ? '📄' : '📎'}</span>
+    <div class="nm"><a href="/projects/files/${f.id}" target="_blank" style="color:var(--text)">${esc(f.filename)}</a><div class="sub-line">${esc(PRJ.meta.file_kinds[f.kind] || '')} · ${esc((f.at || '').slice(0, 10))}</div></div>
+    <a class="act-btn" href="/projects/files/${f.id}?dl=1">تحميل</a>${CAN_WRITE ? `<button class="act-btn" style="color:var(--red)" onclick="delFile(${f.id})">✕</button>` : ''}</div>`).join('')
+    : '<div class="hint" style="padding:14px 18px">لا توجد ملفات مرفقة</div>';
+
+  $('#pd-root').innerHTML = `
+  <div class="panel"><div class="panel-body">
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
+      <h2 style="font-size:20px;font-weight:800">${esc(p.title)}</h2>${stBadge(KIND, p.status)}
+      <span class="badge region">${esc(p.region)}</span>${forClient}
+    </div>
+    <div class="toolbar" style="flex-wrap:wrap;margin:10px 0 4px">${acts.join('')}</div>
+  </div></div>
+
+  <div class="panel"><div class="panel-head"><h3>مسار المشروع — وصل لفين</h3>
+    ${CAN_WRITE ? `<div class="toolbar"><button class="btn btn-dark btn-sm" onclick="openStatus()">تحديث الحالة</button></div>` : ''}</div>
+    <div class="panel-body">
+      ${['rejected', 'cancelled'].includes(p.status) ? `<div class="alert err">المشروع حاليًا: <b>${esc(p.status_label)}</b></div>` : `<div class="stepper">${stepper}</div>`}
+      <div class="info-grid" style="margin-top:10px">
+        <div><div class="k">${kb ? 'العميل' : 'المورد'}</div><div class="v">${esc(p.party_name)}</div></div>
+        <div><div class="k">تاريخ البدء</div><div class="v">${fmtDate(p.start_date) || '—'}</div></div>
+        <div><div class="k">موعد التسليم</div><div class="v ${p.overdue ? 'overdue' : ''}">${fmtDate(p.due_date) || '—'}${p.overdue ? ' ⚠️ متأخر' : ''}</div></div>
+        <div><div class="k">العملة</div><div class="v">${esc(p.currency)}${p.currency !== PRJ.meta.base_currency ? ` <small style="color:var(--muted)">(صرف ${p.exchange_rate})</small>` : ''}</div></div>
+        ${kb ? `<div><div class="k">رقم عرض السعر</div><div class="v">${esc(p.quote_no || '—')}</div></div>` : ''}
+        <div><div class="k">${kb ? 'رقم الفاتورة' : 'فاتورة المورد'}</div><div class="v">${esc(p.invoice_no || '—')}</div></div>
+        <div><div class="k">المرجع</div><div class="v">${esc(p.customer_ref || '—')}</div></div>
+        ${p.notes ? `<div style="grid-column:1/-1"><div class="k">ملاحظات</div><div class="v" style="font-weight:500">${esc(p.notes)}</div></div>` : ''}
+      </div></div></div>
+
+  <div class="proj-layout"><div>
+    <div class="panel"><div class="panel-head"><h3>📦 أصناف المشروع</h3></div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>#</th>${showDept ? '<th>القسم</th>' : ''}<th>الصنف</th><th>الوحدة</th><th class="num">الكمية</th><th class="num">السعر</th><th class="num">الإجمالي</th></tr></thead>
+      <tbody>${itemsRows || `<tr><td colspan="7"><div class="empty-state">لا توجد أصناف بعد</div></td></tr>`}</tbody></table></div>
+      <div class="totals-box">
+        <div><span>المجموع</span><b>${fmt(t.subtotal)}</b></div>
+        ${t.discount ? `<div><span>الخصم</span><b>- ${fmt(t.discount)}</b></div>` : ''}
+        ${t.tax ? `<div><span>ضريبة ${p.tax_rate}%</span><b>${fmt(t.tax)}</b></div>` : ''}
+        <div class="grand"><span>إجمالي المشروع</span><span>${fmt(t.total)} ${esc(cur)}</span></div>
+      </div></div>
+    ${margin}${children}
+    ${(p.invoice_no || D.payments.length) ? `<div class="panel"><div class="panel-head"><h3>💵 ${kb ? 'التحصيلات' : 'المدفوعات للمورد'}</h3>
+      ${CAN_WRITE ? `<div class="toolbar"><button class="btn btn-teal btn-sm" onclick="openPay()">➕ دفعة</button></div>` : ''}</div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>التاريخ</th><th>الحساب</th><th>ملاحظة</th><th class="num">المبلغ</th><th></th></tr></thead><tbody>${payRows || '<tr><td colspan="5" class="hint">لا توجد دفعات</td></tr>'}</tbody></table></div>
+      <div class="totals-box"><div><span>المدفوع</span><b>${fmt(p.paid)}</b></div><div class="grand"><span>المتبقي</span><span style="color:${p.remaining > 0.004 ? 'var(--amber)' : 'var(--green)'}">${fmt(p.remaining)} ${esc(cur)}</span></div></div></div>` : ''}
+  </div>
+  <div>
+    <div class="panel"><div class="panel-head"><h3>🕒 التحديثات</h3></div>
+      ${CAN_WRITE ? `<div style="padding:0 18px 12px;display:flex;gap:6px"><input id="note-txt" type="text" placeholder="أضف تحديثًا (مثال: الطباعة خلصت)" style="flex:1" onkeydown="if(event.key==='Enter')addNote()"><button class="btn btn-teal btn-sm" onclick="addNote()">إضافة</button></div>` : ''}
+      <div class="timeline">${timeline}</div></div>
+    <div class="panel"><div class="panel-head"><h3>📎 الملفات</h3>${CAN_WRITE ? `<div class="toolbar"><button class="btn btn-dark btn-sm" onclick="openFile()">➕ إرفاق</button></div>` : ''}</div>${files}</div>
+  </div></div>`;
+}
+
+/* ---------- الحالة ---------- */
+function openStatus(key) {
+  $('#s-status').innerHTML = D.status_flow.map(s => `<option value="${s.key}" ${s.key === (key || D.project.status) ? 'selected' : ''}>${esc(s.label)}</option>`).join('');
+  $('#s-note').value = ''; openModal('statusModal');
+}
+async function saveStatus() {
+  try { await api(`/api/projects/${PID}/status`, { method: 'POST', body: { status: $('#s-status').value, note: $('#s-note').value } });
+    closeModal('statusModal'); toast('تم تحديث الحالة'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+async function addNote() {
+  const t = $('#note-txt').value.trim(); if (!t) return;
+  try { await api(`/api/projects/${PID}/note`, { method: 'POST', body: { text: t } }); load(); } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- تعديل البيانات ---------- */
+async function openInfo() {
+  const p = D.project;
+  const parties = (await api('/api/parties?kind=' + KIND)).parties;
+  $('#e-party').innerHTML = parties.filter(x => x.is_active || x.id === p.party_id).map(x => `<option value="${x.id}" ${x.id === p.party_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  if (!kb) {
+    const cl = (await api('/api/parties?kind=client')).parties;
+    $('#e-forclient').innerHTML = '<option value="">الشركة مباشرة</option>' + cl.map(x => `<option value="${x.id}" ${x.id === p.for_client_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+  }
+  $('#e-title').value = p.title; $('#e-region').value = p.region; $('#e-start').value = p.start_date || ''; $('#e-due').value = p.due_date || '';
+  $('#e-cur').value = p.currency; $('#e-rate').value = p.exchange_rate; $('#e-tax').value = p.tax_rate; $('#e-disc').value = p.discount;
+  $('#e-ref').value = p.customer_ref || ''; $('#e-notes').value = p.notes || '';
+  const locked = !!p.invoice_no;
+  ['e-region', 'e-party', 'e-cur', 'e-rate', 'e-tax', 'e-disc'].forEach(i => $('#' + i).disabled = locked);
+  $('#e-lock').style.display = locked ? '' : 'none';
+  openModal('infoModal');
+}
+async function saveInfo() {
+  const body = { title: $('#e-title').value, start_date: $('#e-start').value, due_date: $('#e-due').value,
+    customer_ref: $('#e-ref').value, notes: $('#e-notes').value };
+  if (!D.project.invoice_no) Object.assign(body, { region: $('#e-region').value, party_id: $('#e-party').value, currency: $('#e-cur').value,
+    exchange_rate: $('#e-rate').value, tax_rate: $('#e-tax').value, discount: $('#e-disc').value });
+  if (!kb) body.for_client_id = $('#e-forclient').value || null;
+  try { await api(`/api/projects/${PID}`, { method: 'PUT', body }); closeModal('infoModal'); toast('تم الحفظ'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- الأصناف ---------- */
+function openItems() {
+  if (D.project.invoice_no) { toast('الفاتورة صادرة — ألغِها أولًا لتعديل الأصناف', 'err'); return; }
+  buildItemsEditor('it-box', D.items); openModal('itemsModal');
+}
+async function saveItems() {
+  try { await api(`/api/projects/${PID}/items`, { method: 'PUT', body: { items: readItems('it-box') } });
+    closeModal('itemsModal'); toast('تم حفظ الأصناف'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- المستندات والفاتورة ---------- */
+async function printDoc(doc) {
+  if (doc === 'quote') {
+    try { await api(`/api/projects/${PID}/issue`, { method: 'POST', body: { doc: 'quote' } }); } catch (e) { toast(e.message, 'err'); return; }
+    window.open(`/projects/${PID}/print/quote`, '_blank'); setTimeout(load, 400);
+  }
+}
+function openInvoice() {
+  $('#inv-date').value = '{{ today }}';
+  $('#inv-hint').textContent = kb ? 'القيد: مدين حساب العميل / دائن إيرادات المبيعات (+ ضريبة القيمة المضافة لو فيه)، بفرع المشروع.'
+    : 'القيد: مدين تكلفة مشتريات المشروعات / دائن حساب المورد، بفرع المشروع.';
+  openModal('invModal');
+}
+async function issueInvoice() {
+  try { const r = await api(`/api/projects/${PID}/issue`, { method: 'POST', body: { doc: 'invoice', date: $('#inv-date').value,
+      post_entry: $('#inv-post').checked, invoice_no: $('#inv-no') ? $('#inv-no').value : '' } });
+    closeModal('invModal'); toast('تم إصدار الفاتورة ' + r.invoice_no); await load();
+    if (kb) window.open(`/projects/${PID}/print/invoice`, '_blank'); } catch (e) { toast(e.message, 'err'); }
+}
+async function cancelInvoice() {
+  if (!await confirmDlg('إلغاء الفاتورة وحذف قيدها من دفتر اليومية؟')) return;
+  try { await api(`/api/projects/${PID}/invoice`, { method: 'DELETE' }); toast('تم إلغاء الفاتورة'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- المدفوعات ---------- */
+function openPay() {
+  $('#pay-date').value = '{{ today }}'; $('#pay-amt').value = Math.max(0, D.project.remaining).toFixed(2);
+  $('#pay-cur').textContent = '(' + D.project.currency + ')'; $('#pay-note').value = '';
+  $('#pay-cash').innerHTML = PRJ.meta.cash_accounts.map(a => `<option value="${a.id}">${esc(a.acc_no)} — ${esc(a.name)}</option>`).join('');
+  openModal('payModal');
+}
+async function savePayment() {
+  try { await api(`/api/projects/${PID}/payments`, { method: 'POST', body: { pay_date: $('#pay-date').value, amount: $('#pay-amt').value,
+      cash_account_id: $('#pay-cash').value, note: $('#pay-note').value, post_entry: $('#pay-post').checked } });
+    closeModal('payModal'); toast('تم تسجيل الدفعة'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+async function delPayment(id) {
+  if (!await confirmDlg('حذف الدفعة وقيدها؟')) return;
+  try { await api(`/api/projects/payments/${id}`, { method: 'DELETE' }); toast('تم الحذف'); load(); } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- تفريع لمورد ---------- */
+async function openOutsource() {
+  if (!D.items.length) { toast('أضف أصناف للمشروع أولًا', 'err'); return; }
+  const sups = (await api('/api/parties?kind=supplier')).parties.filter(s => s.is_active);
+  if (!sups.length) { toast('أضف مورد أولًا من صفحة الموردين', 'err'); return; }
+  $('#o-sup').innerHTML = sups.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  $('#o-items').innerHTML = D.items.map(i => `<label><input type="checkbox" value="${i.id}" ${i.outsourced ? '' : 'checked'}>
+    <span><b>${esc(i.description)}</b> — ${fmt(i.qty).replace(/\.00$/, '')} ${esc(i.unit || '')}${i.outsourced ? ' <span class="badge tag-direct">سبق إرساله لمورد</span>' : ''}</span></label>`).join('');
+  $('#o-title').value = ''; $('#o-due').value = D.project.due_date || ''; openModal('outModal');
+}
+async function saveOutsource() {
+  const ids = $$('#o-items input:checked').map(i => Number(i.value));
+  try { const r = await api(`/api/projects/${PID}/outsource`, { method: 'POST', body: { supplier_id: $('#o-sup').value, item_ids: ids, title: $('#o-title').value, due_date: $('#o-due').value } });
+    toast('تم إنشاء ' + r.code); location.href = '/projects/' + r.id; } catch (e) { toast(e.message, 'err'); }
+}
+
+/* ---------- الملفات ---------- */
+function openFile() { $('#f-file').value = ''; $('#f-kind').value = KIND === 'supplier' ? 'quotation' : 'pdf'; openModal('fileModal'); }
+async function uploadFile() {
+  const f = $('#f-file').files[0]; if (!f) { toast('اختار ملف', 'err'); return; }
+  const fd = new FormData(); fd.append('file', f); fd.append('kind', $('#f-kind').value);
+  try {
+    const res = await fetch(`/api/projects/${PID}/files`, { method: 'POST', body: fd });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || (res.status === 413 ? 'الملف أكبر من 10 ميجا' : 'تعذر الرفع'));
+    closeModal('fileModal'); toast('تم رفع الملف'); load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+async function delFile(id) {
+  if (!await confirmDlg('حذف الملف؟')) return;
+  try { await api(`/api/projects/files/${id}`, { method: 'DELETE' }); load(); } catch (e) { toast(e.message, 'err'); }
+}
+async function delProject() {
+  if (!await confirmDlg('حذف المشروع نهائيًا بكل أصنافه وملفاته؟')) return;
+  try { await api(`/api/projects/${PID}`, { method: 'DELETE' }); location.href = kb ? '/clients' : '/suppliers'; } catch (e) { toast(e.message, 'err'); }
+}
+load().catch(e => toast(e.message, 'err'));
+</script>
+{% endblock %}

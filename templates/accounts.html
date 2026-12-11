@@ -1,0 +1,371 @@
+{% extends "base.html" %}
+{% block title %}دليل الحسابات{% endblock %}
+{% block page_title %}دليل الحسابات{% endblock %}
+{% block content %}
+
+<div id="un-banner"></div>
+<div id="type-banner"></div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h3>📚 الحسابات</h3>
+    <input id="search" type="text" class="search-inline" placeholder="🔍 بحث برقم أو اسم...">
+    <div class="toolbar">
+      {% if user.role != 'viewer' %}
+      <button class="btn btn-teal btn-sm" onclick="openAccModal()">➕ حساب جديد</button>
+      {% endif %}
+      {% if user.role == 'admin' or user.role == 'accountant' %}
+      <button class="btn btn-dark btn-sm" onclick="openModal('importModal')">📥 استيراد</button>
+      {% endif %}
+      <a class="btn btn-dark btn-sm" href="/templates/accounts.xlsx">📄 القالب</a>
+      <a class="btn btn-gold btn-sm" href="/accounts/export.xlsx">📊 تصدير Excel</a>
+      {% if user.role == 'admin' %}
+      <button class="btn btn-red btn-sm" onclick="wipeAll()">🗑️ مسح الشجرة كاملة</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="tbl-wrap">
+    <table class="tbl" id="acc-table">
+      <thead>
+        <tr>
+          <th class="num">رقم الحساب</th><th>اسم الحساب</th><th>النوع</th>
+          <th class="num">الرصيد الافتتاحي</th><th class="num">الرصيد الحالي</th><th class="num">الميزانية التقديرية</th><th class="num">إجراءات</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- مودال إضافة / تعديل -->
+<div class="modal-overlay" id="accModal">
+  <div class="modal">
+    <div class="modal-head"><h3 id="acc-modal-title">حساب جديد</h3>
+      <button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <input type="hidden" id="f-id">
+      <div class="field"><label>رقم الحساب *</label><input id="f-no" type="text" placeholder="مثال: 1101"></div>
+      <div class="field"><label>اسم الحساب *</label><input id="f-name" type="text" placeholder="مثال: الصندوق"></div>
+      <div class="field"><label>طبيعة الحساب</label>
+        <select id="f-group" onchange="onGroupChange()">
+          <option value="0">حساب عادي (يُرحَّل عليه)</option>
+          <option value="1">مجمّع Sub group (رصيده = مجموع الحسابات تحته)</option>
+        </select>
+      </div>
+      <div class="field"><label>يتبع مجمّع</label>
+        <select id="f-parent" onchange="onParentChange()"></select>
+      </div>
+      <div class="field"><label>نوع الحساب *</label>
+        <select id="f-type" onchange="onTypeChange()">
+          <option value="">— اختر النوع —</option>
+          {% for t in ['أصول','خصوم','حقوق ملكية','إيرادات','مصروفات'] %}
+          <option value="{{ t }}">{{ t }}</option>
+          {% endfor %}
+        </select>
+        <div class="hint" style="margin-top:4px">الأصول والمصروفات طبيعتها <b>مدينة</b> — الخصوم وحقوق الملكية والإيرادات طبيعتها <b>دائنة</b>.</div>
+      </div>
+      <div id="f-money">
+        <div class="field"><label>الرصيد الافتتاحي <span id="f-open-note" class="hint"></span></label><input id="f-open" type="number" step="0.01" value="0" oninput="updateOpenSide()">
+          <div id="f-open-side" class="hint" style="margin-top:4px"></div></div>
+        {% if REGIONS|length > 1 %}
+        <div class="field" style="border:1px dashed var(--border2);border-radius:12px;padding:10px 12px">
+          <label>توزيع الرصيد الافتتاحي على الفروع <span class="hint">(اختياري — موجب = الجانب الطبيعي للنوع، سالب = عكسه)</span></label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            {% for r in REGIONS %}
+            <div><small class="hint">{{ r }}</small><input type="number" step="0.01" class="f-alloc" data-region="{{ r }}" oninput="onAllocInput();updateOpenSide()"></div>
+            {% endfor %}
+          </div>
+          <div class="hint" style="margin-top:6px">لو وزّعت، الإجمالي = مجموع الفروع. بدون توزيع يظهر الرصيد في «كل الفروع» فقط ولا يدخل تقارير أي فرع منفرد.</div>
+        </div>
+        {% endif %}
+        <div class="field"><label>الميزانية التقديرية (سنوي)</label><input id="f-budget" type="number" step="0.01" value="0"></div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="saveAccount()">حفظ</button>
+      <button class="btn btn-dark" data-close-modal>إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- مودال الاستيراد -->
+<div class="modal-overlay" id="importModal">
+  <div class="modal">
+    <div class="modal-head"><h3>استيراد دليل حسابات من إكسيل</h3>
+      <button class="modal-close" data-close-modal>×</button></div>
+    <div class="modal-body">
+      <div class="alert warn" style="font-size:12.5px">
+        املأ قالب «دليل حسابات.xlsx» (اسم الحساب + رقم الحساب) ثم ارفعه هنا.
+        الحساب الموجود مسبقًا بنفس الرقم سيتم تحديثه تلقائيًا.
+      </div>
+      <div class="field"><label>اختر الملف (.xlsx)</label><input type="file" id="imp-file" accept=".xlsx"></div>
+      <div id="imp-result"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-gold" onclick="doImport()">رفع واستيراد</button>
+      <button class="btn btn-dark" data-close-modal>إغلاق</button>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let ACCOUNTS = [];
+const REG_LIST = {{ REGIONS|tojson }};
+const IS_ADMIN = {{ 'true' if user.role == 'admin' else 'false' }};
+
+async function load() {
+  try {
+    const d = await api('/api/accounts');
+    ACCOUNTS = d.accounts;
+    renderUnallocated(d.unallocated);
+    renderInvalidTypes(d.invalid_types);
+    render(ACCOUNTS);
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function renderUnallocated(un) {
+  const box = $('#un-banner');
+  if (!un || !un.accounts || REG_LIST.length < 2) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="alert warn" style="font-size:12.5px">
+    ⚠️ <b>${un.accounts}</b> حساب لها أرصدة افتتاحية <b>غير موزعة على الفروع</b> (صافي ${fmt(un.net)}) — لا تظهر في تقارير أي فرع منفرد (ميزان المراجعة، المركز المالي، التدفقات)، وتظهر فقط في «كل الفروع».
+    ${IS_ADMIN ? `<span style="display:inline-flex;gap:6px;align-items:center;margin-inline-start:8px">
+      <select id="un-region" style="width:auto">${REG_LIST.map(r => `<option>${esc(r)}</option>`).join('')}</select>
+      <button class="btn btn-gold btn-sm" onclick="assignUnallocated()">نسب الكل لهذا الفرع</button></span>` : ' اطلب من مدير النظام توزيعها، أو وزّعها من شاشة تعديل كل حساب.'}
+  </div>`;
+}
+
+function renderInvalidTypes(list) {
+  const box = $('#type-banner');
+  if (!list || !list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="alert err" style="font-size:12.5px">
+    ⛔ <b>${list.length}</b> حساب بلا نوع صحيح — كل حساب لازم يتبع: أصول / خصوم / حقوق ملكية / إيرادات / مصروفات، ولا يمكن الترحيل عليه قبل تحديد نوعه (افتح الحساب واختر النوع):
+    ${list.slice(0, 12).map(a => `<a href="#" onclick="editAcc(${a.id});return false">${esc(a.acc_no)} ${esc(a.name)}</a>`).join(' • ')}${list.length > 12 ? ' …' : ''}
+  </div>`;
+}
+
+async function assignUnallocated() {
+  const region = $('#un-region').value;
+  if (!await confirmDlg(`نسب كل الأرصدة الافتتاحية غير الموزعة للفرع «${region}»؟ يمكن تعديل التوزيع بعدها لكل حساب.`)) return;
+  try { const r = await api('/api/accounts/openings/assign', { method: 'POST', body: { region } });
+        toast(`تم توزيع ${r.accounts} حساب على ${region}`); load(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+function onAllocInput() {
+  const inputs = $$('.f-alloc');
+  const any = inputs.some(i => i.value !== '' && parseFloat(i.value) !== 0);
+  if (any) $('#f-open').value = (Math.round(inputs.reduce((s, i) => s + (parseFloat(i.value) || 0), 0) * 100) / 100);
+  $('#f-open').readOnly = any;
+  $('#f-open-note').textContent = any ? '(= مجموع الفروع)' : '';
+}
+
+function fillAlloc(openings) {
+  $$('.f-alloc').forEach(i => { i.value = (openings && openings[i.dataset.region]) ? openings[i.dataset.region] : ''; });
+  onAllocInput();
+}
+
+function render(list) {
+  const tb = $('#acc-table tbody');
+  if (!list.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="empty-state"><div class="big">📚</div>لا توجد حسابات — أضف أول حساب أو استورد من إكسيل</td></tr>';
+    return;
+  }
+  tb.innerHTML = list.map(a => `
+    <tr${a.is_group ? ' style="font-weight:700"' : ''}>
+      <td class="num">${esc(a.acc_no)}</td>
+      <td><span style="padding-right:${(a.depth || 0) * 20}px">${a.is_group ? '📂 ' : ''}${esc(a.name)}</span>${a.is_group ? ' <span class="badge gray">مجمّع</span>' : ''}</td>
+      <td>${a.type ? `<span class="badge region">${esc(a.type)}</span>` : '<span class="badge gray">—</span>'}</td>
+      <td class="num">${fmtBal(a.opening_balance)}${(!a.is_group && a.unallocated && REG_LIST.length > 1) ? ` <span class="badge gray" title="رصيد غير موزع على الفروع: ${fmt(a.unallocated)}">غير موزّع</span>` : ''}</td>
+      <td class="num">${fmtBal(a.balance)}</td>
+      <td class="num ${a.budget > 0 ? 'budget-cell' : ''}">${a.budget > 0 ? fmt(a.budget) : '<span class="badge gray">—</span>'}</td>
+      <td class="num">
+        {% if user.role != 'viewer' %}
+        ${a.is_group ? `<button class="btn btn-sm btn-teal act-btn" title="إضافة حساب تحت هذا المجمّع" onclick="openAccModal(${a.id})">➕</button>` : ''}
+        <button class="btn btn-sm btn-gold act-btn" title="${a.is_group ? 'تحويل لحساب عادي' : 'تحويل لحساب مجمّع'}" onclick="toggleNature(${a.id}, ${a.is_group ? 0 : 1})">🔄</button>
+        <button class="btn btn-sm btn-dark act-btn" title="تعديل" onclick="editAcc(${a.id})">✏️</button>
+        <button class="btn btn-sm btn-red act-btn" title="حذف" onclick="delAcc(${a.id}, '${esc(a.acc_no)}')">🗑️</button>
+        {% endif %}
+      </td>
+    </tr>`).join('');
+}
+
+$('#search').addEventListener('input', e => {
+  const q = e.target.value.trim();
+  render(!q ? ACCOUNTS : ACCOUNTS.filter(a => a.acc_no.includes(q) || a.name.includes(q)));
+});
+
+function fmtBal(b) {
+  if (!b) return '<span class="badge gray">—</span>';
+  return fmt(Math.abs(b)) + (b > 0 ? ' مدين' : ' دائن');
+}
+
+function fillParents(selected, excludeId) {
+  const opts = ACCOUNTS.filter(a => a.is_group && a.id !== excludeId);
+  $('#f-parent').innerHTML = '<option value="">— بدون (حساب رئيسي) —</option>' + opts.map(a =>
+    `<option value="${a.id}" data-type="${esc(a.type || '')}" ${a.id === selected ? 'selected' : ''}>${'— '.repeat(a.depth || 0)}${esc(a.acc_no)} - ${esc(a.name)}</option>`).join('');
+}
+
+let PREV_TYPE = '';
+const CREDIT_T = ['خصوم', 'حقوق ملكية', 'إيرادات'];
+const natureOf = t => CREDIT_T.includes(t) ? 'دائن' : 'مدين';
+
+function updateOpenSide() {
+  const t = $('#f-type').value, box = $('#f-open-side');
+  if (!t) { box.textContent = 'اختر نوع الحساب ليتحدد جانب الرصيد.'; return; }
+  const nat = natureOf(t), opp = nat === 'مدين' ? 'دائن' : 'مدين';
+  const v = parseFloat($('#f-open').value) || 0;
+  box.innerHTML = v < 0
+    ? `الرصيد مسجّل <b>${opp}</b> (عكس الطبيعي لأن القيمة سالبة)`
+    : `الرصيد مسجّل <b>${nat}</b> (طبيعة ${esc(t)}) — اكتب قيمة سالبة لتسجيله ${opp}`;
+}
+
+// عند تغيير النوع أثناء تعديل حساب موجود: لو تغيّرت الطبيعة (مدين ⇄ دائن) نقلب إشارة القيم المكتوبة
+// حتى يبقى الرصيد على نفس الجانب الفعلي ولا ينقلب بصمت.
+function onTypeChange() {
+  const t = $('#f-type').value;
+  if ($('#f-id').value && natureOf(PREV_TYPE) !== natureOf(t) && t) {
+    const flip = el => { const v = parseFloat(el.value); if (v) el.value = (-v).toString(); };
+    flip($('#f-open')); $$('.f-alloc').forEach(flip);
+  }
+  PREV_TYPE = t;
+  updateOpenSide();
+}
+
+function onGroupChange() {
+  const isG = $('#f-group').value === '1';
+  $('#f-money').style.display = isG ? 'none' : '';
+  if (isG) { $('#f-open').value = '0'; $('#f-budget').value = '0'; }
+}
+
+async function onParentChange() {
+  const sel = $('#f-parent');
+  const opt = sel.options[sel.selectedIndex];
+  const t = sel.value ? opt.dataset.type : '';
+  if (sel.value && t) { $('#f-type').value = t; onTypeChange(); }
+  $('#f-type').disabled = !!(sel.value && t);
+  if (sel.value && !$('#f-id').value && !$('#f-no').value.trim()) {
+    try { const d = await api('/api/accounts/next-no?parent_id=' + sel.value); $('#f-no').value = d.acc_no; } catch (e) {}
+  }
+}
+
+function openAccModal(parentId) {
+  $('#acc-modal-title').textContent = 'حساب جديد';
+  EDIT_ORIG_GROUP = null;
+  $('#f-id').value = ''; $('#f-no').value = ''; $('#f-name').value = '';
+  $('#f-type').value = ''; $('#f-open').value = '0'; $('#f-budget').value = '0';
+  $('#f-group').value = '0';
+  PREV_TYPE = '';
+  fillAlloc(null);
+  fillParents(parentId || null, null);
+  onGroupChange(); onParentChange(); updateOpenSide();
+  openModal('accModal');
+}
+
+async function toggleNature(id, toGroup) {
+  try {
+    const r = await convertAccount(id, toGroup ? 'group' : 'leaf');
+    if (r === false) return;
+    toast(toGroup ? 'تم التحويل لحساب مجمّع' + (r.moved_to ? ` — نُقلت الأرصدة إلى ${r.moved_to}` : '') : 'تم التحويل لحساب عادي');
+    load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+let EDIT_ORIG_GROUP = null;
+
+function editAcc(id) {
+  const a = ACCOUNTS.find(x => x.id === id);
+  if (!a) return;
+  $('#acc-modal-title').textContent = a.is_group ? 'تعديل حساب مجمّع' : 'تعديل حساب';
+  EDIT_ORIG_GROUP = !!a.is_group;
+  $('#f-id').value = a.id; $('#f-no').value = a.acc_no;
+  $('#f-name').value = a.name; $('#f-type').value = a.type || '';
+  $('#f-group').value = a.is_group ? '1' : '0';
+  PREV_TYPE = a.type || '';
+  $('#f-open').value = a.is_group ? 0 : a.opening_natural; $('#f-budget').value = a.budget || 0;
+  fillAlloc(a.is_group ? null : a.openings_natural);
+  fillParents(a.parent_id || null, a.id);
+  onGroupChange();
+  $('#f-type').disabled = false;
+  const sel = $('#f-parent');
+  if (sel.value && sel.options[sel.selectedIndex].dataset.type) $('#f-type').disabled = true;
+  updateOpenSide();
+  openModal('accModal');
+}
+
+async function saveAccount() {
+  const body = {
+    acc_no: $('#f-no').value.trim(),
+    name: $('#f-name').value.trim(),
+    type: $('#f-type').value,
+    is_group: $('#f-group').value === '1',
+    parent_id: $('#f-parent').value || null,
+    opening_balance: $('#f-group').value === '1' ? 0 : parseFloat($('#f-open').value || 0),
+    budget: $('#f-group').value === '1' ? 0 : parseFloat($('#f-budget').value || 0),
+  };
+  if ($$('.f-alloc').length) {   // توزيع الرصيد على الفروع (يظهر فقط مع أكثر من فرع)
+    body.openings = {};
+    if (!body.is_group) $$('.f-alloc').forEach(i => { const v = parseFloat(i.value); if (v) body.openings[i.dataset.region] = v; });
+  }
+  if (!body.name || (!body.acc_no && !body.parent_id)) return toast('رقم الحساب واسم الحساب مطلوبان', 'err');
+  if (!body.type) return toast('اختر نوع الحساب (أصول / خصوم / حقوق ملكية / إيرادات / مصروفات)', 'err');
+  try {
+    const id = $('#f-id').value;
+    if (id && EDIT_ORIG_GROUP !== null && EDIT_ORIG_GROUP !== body.is_group) {
+      const r = await convertAccount(id, body.is_group ? 'group' : 'leaf');
+      if (r === false) return;
+    }
+    if (id) await api('/api/accounts/' + id, { method: 'PUT', body });
+    else await api('/api/accounts', { method: 'POST', body });
+    closeModal('accModal');
+    toast(id ? 'تم تعديل الحساب' : 'تمت إضافة الحساب');
+    load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+async function delAcc(id, no) {
+  if (!await confirmDlg(`حذف الحساب ${no}؟ لا يمكن الحذف إذا كان له حركات.`)) return;
+  try { await api('/api/accounts/' + id, { method: 'DELETE' }); toast('تم حذف الحساب'); load(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+
+async function doImport() {
+  const f = $('#imp-file').files[0];
+  if (!f) return toast('اختر ملفًا أولًا', 'err');
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const res = await fetch('/api/accounts/import', { method: 'POST', body: fd });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || 'فشل الاستيراد');
+    $('#imp-result').innerHTML =
+      `<div class="alert ok">✔ تم استيراد <b>${d.added}</b> حساب جديد وتحديث <b>${d.updated}</b> حساب موجود</div>` +
+      (d.errors.length ? `<div class="alert warn">${d.errors.map(esc).join('<br>')}</div>` : '');
+    toast('تم الاستيراد بنجاح');
+    load();
+  } catch (e) {
+    $('#imp-result').innerHTML = `<div class="alert err">${esc(e.message)}</div>`;
+  }
+}
+
+async function wipeAll() {
+  if (!await confirmDlg('تحذير نهائي ⚠️ هتحذف الشجرة كاملة (كل الحسابات وكل القيود) نهائيًا. متأكد؟')) return;
+  if (!await confirmDlg('تأكيد أخير: نفّذ مسح الشجرة الآن؟ لا يمكن التراجع إلا بالنسخ الاحتياطي')) return;
+  try {
+    const d = await api('/api/accounts/wipe', { method: 'POST' });
+    toast(`تم مسح الشجرة: ${d.deleted_accounts} حساب و${d.deleted_entries} قيد`);
+    load();
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+(async function () {
+  await load();
+  const sp = new URLSearchParams(location.search);
+  const q = sp.get('q');
+  if (q) { $('#search').value = q; render(ACCOUNTS.filter(a => a.acc_no.includes(q) || a.name.includes(q))); }
+  if (sp.get('new_parent')) openAccModal(parseInt(sp.get('new_parent')));
+})();
+</script>
+{% endblock %}
